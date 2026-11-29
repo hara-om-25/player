@@ -1113,13 +1113,10 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
   <label class="srow vonly"><input type="checkbox" id="setStar"><span class="sl">★ — кінець шматка<small style="color:var(--dim);white-space:normal">«Обрізати» вирізає від курсора до найближчої ★ після нього</small></span></label>
   <label class="srow vonly" style="display:none"><input type="checkbox" id="setSysFs"><span class="sl">Ховати панелі Android на весь екран<small style="color:var(--dim);white-space:normal">Chrome тоді щоразу показує підказку «щоб вийти з повноекранного режиму…»</small></span></label>
   <div class="sasr">   <!-- v224: аудіоплеєр — модель розпізнавання мови -->
-    <div class="sl">Розпізнавання мови в нотатки<small>Модель працює на планшеті; завантажується один раз</small></div>
+    <div class="sl">Розпізнавання мови в нотатки<small>Модель працює на планшеті; завантажується один раз. Пише як чути, без перекладу: російське — російськими літерами, українське — українськими (мова визначається кожні ~10 с)</small></div>
     <label class="srow"><input type="radio" name="asrModel" value="turbo"><span class="sl">Whisper large-v3-turbo<small>≈ 540 МБ · краще розпізнає українську, повільніше</small></span></label>
     <label class="srow"><input type="radio" name="asrModel" value="large"><span class="sl">Whisper large-v3<small>≈ 930 МБ · найбільша й найточніша, але найповільніша; планшету потрібно багато пам'яті</small></span></label>
     <label class="srow"><input type="radio" name="asrModel" value="small"><span class="sl">Whisper small<small>≈ 390 МБ · швидше, але більше помилок</small></span></label>
-    <div class="sl asrhd">Мова тексту</div>
-    <label class="srow"><input type="radio" name="asrLang" value="auto"><span class="sl">Як чути<small>Кожні ~10 с модель сама визначає мову й пише нею, без перекладу: російське — російською, українське — українською; суржик — мовою, якої в шматку більше</small></span></label>
-    <label class="srow"><input type="radio" name="asrLang" value="uk"><span class="sl">Завжди українською<small>Російське мовлення модель перекладатиме українською</small></span></label>
     <div class="sl asrhd">Завантажені моделі<small id="asrTotal">рахую…</small></div>
     <div id="asrDl"></div>
     <div class="snote" id="asrStore"></div>
@@ -3468,7 +3465,7 @@ async function showAsrDl() {
     toast(ASR_MODELS[k][0] + ' — видалено', 2400); showAsrDl();
   });
 }
-const asrLang = () => (getSetting('asrLang', 'auto') === 'uk' ? 'uk' : 'auto');   // v230: «як чути» / «завжди українською»
+const asrLang = () => 'auto';   // v230: «як чути»; v256: вибору «завжди українською» немає — завжди як чути (рос. — рос., укр. — укр.)
 const asrModel = () => { const m = getSetting('asrModel', 'turbo'); return ASR_MODELS[m] ? m : 'turbo'; };   // v224: модель — у ⚙
 const ASR = (() => {
   let w = null, seq = 0, run = 0;
@@ -6991,7 +6988,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v255';
+const APP_VER = 'v256';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
