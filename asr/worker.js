@@ -3,7 +3,7 @@
 // і тримає в кеші «transformers-cache» — далі працює без інтернету.
 // Повідомлення: {id, cmd:'load'} → {type:'ready', dev}; {id, cmd:'run', audio: Float32Array 16 кГц моно} → {type:'done', text};
 // під час завантаження моделі — {type:'load', p} (подія progress_callback); помилка — {type:'error', msg}.
-import { pipeline, env, WhisperTextStreamer, Tensor, AutoModelForCTC } from './transformers.min.js';
+import { pipeline, env, WhisperTextStreamer, Tensor } from './transformers.min.js';
 
 env.allowLocalModels = false;
 // v251: моделі — в IndexedDB «asr-models», а не в кеші браузера: «Бойові звіти» з того ж сайту при кожному оновленні
@@ -35,18 +35,12 @@ const MODELS = {
   small: { id: 'onnx-community/whisper-small',
     gpu: f16 => ({ encoder_model: f16 ? 'fp16' : 'fp32', decoder_model_merged: 'q4' }),
     cpu: { encoder_model: 'q8', decoder_model_merged: 'q8' }, cpuOk: true },
-  // v231: «як чути» — wav2vec2-xlsr-53 для української (anton-l, Apache-2.0; ONNX — XDcobra), CTC: пише літерами почуте,
-  // не знає мов і не перекладає; без розділових знаків і великих літер. fp16 ≈ 600 МБ (відеокарта), int8 ≈ 340 МБ (процесор).
-  // tokenizer.json у пакеті немає — тому не pipeline: модель сама, а літери — зі словника vocab.json (жадібний CTC).
-  ctc: { id: 'XDcobra/wav2vec2-large-xlsr-53-ukrainian-ONNX', ctc: true,
-    gpu: () => null, cpu: 'int8', cpuOk: true },   // v245: завжди int8 ≈ 340 МБ (fp16 для відеокарти — 602 МБ, а обіцяли 340); один прохід — процесора досить
 };
 // v245: великі файли моделі качаємо самі — частинами по 16 МБ (Range) з повтором кожної частини: бібліотека тягне
 // файл одним запитом на сотні МБ, і обрив зв'язку («Failed to fetch») починав усе з нуля. Готовий файл — у той самий
 // кеш «transformers-cache» під тією ж адресою, тож бібліотека бере його звідти. Щось не так — далі качає вона сама.
 const SFX = { fp32: '', fp16: '_fp16', q8: '_quantized', int8: '_int8', uint8: '_uint8', q4: '_q4', q4f16: '_q4f16', bnb4: '_bnb4' };
 function modelFiles(M, dtype) {
-  if (M.ctc) return ['onnx/model' + SFX[dtype] + '.onnx'];
   return ['encoder_model', 'decoder_model_merged'].map(n => 'onnx/' + n + SFX[dtype[n]] + '.onnx');
 }
 const fileURL = (id, f) => env.allowLocalModels && !env.allowRemoteModels ? env.localModelPath + id + '/' + f
@@ -107,36 +101,6 @@ async function prefetch(id, files) {
     for (let i = 0; i < N; i++) await MDB.del('parts', pkey(i)).catch(() => {});   // файл цілий — частини більше не потрібні
   }
 }
-// vocab.json — через той самий кеш «transformers-cache», щоб працювало й без інтернету
-async function hubJSON(id, file) {
-  const url = env.allowLocalModels && !env.allowRemoteModels ? env.localModelPath + id + '/' + file : env.remoteHost.replace(/\/$/, '') + '/' + env.remotePathTemplate.replace('{model}', id).replace('{revision}', 'main') + file;
-  let r = await modelCache.match(url);
-  if (!r) { r = await fetch(url); if (!r.ok) throw new Error(file + ': ' + r.status); await modelCache.put(url, r.clone()); }
-  return r.json();
-}
-async function loadCtc(M, t) {
-  const model = await AutoModelForCTC.from_pretrained(M.id, { device: t.device, dtype: t.dtype, progress_callback: p => postMessage({ type: 'load', p }) });
-  const vocab = await hubJSON(M.id, 'vocab.json'), chars = [];
-  for (const [k, v] of Object.entries(vocab)) chars[v] = k;
-  return { ctc: true, model, chars, pad: vocab['[PAD]'], dispose: () => model.dispose() };
-}
-// звук (16 кГц) → літери: нормалізація як у Wav2Vec2FeatureExtractor, найімовірніша літера на кадр, повтори й [PAD] — геть, «|» — пробіл
-async function runCtc(audio) {
-  let m = 0; for (const v of audio) m += v; m /= audio.length || 1;
-  let s = 0; for (const v of audio) s += (v - m) * (v - m); s = Math.sqrt(s / (audio.length || 1) + 1e-7);
-  const x = new Float32Array(audio.length); for (let i = 0; i < x.length; i++) x[i] = (audio[i] - m) / s;
-  const n = x.length;
-  const o = await asr.model({ input_values: new Tensor('float32', x, [1, n]), attention_mask: new Tensor('int64', new BigInt64Array(n).fill(1n), [1, n]) });
-  const lg = o.logits, [, T, V] = lg.dims, d = lg.data;
-  let out = '', prev = -1;
-  for (let t = 0; t < T; t++) {
-    let b = 0, bv = -Infinity; for (let v = 0; v < V; v++) { const z = d[t * V + v]; if (z > bv) { bv = z; b = v; } }
-    if (b !== prev && b !== asr.pad) { const ch = asr.chars[b] || ''; if (!/^\[|^<\/?s>$/.test(ch)) out += ch === '|' ? ' ' : ch; }
-    prev = b;
-  }
-  try { lg.dispose && lg.dispose(); } catch (e) {}
-  return out.replace(/\s+/g, ' ').trim();
-}
 let asr = null, dev = '', loading = null, cur = '';
 
 async function load(name) {
@@ -162,7 +126,7 @@ async function load(name) {
         try { await prefetch(M.id, modelFiles(M, t.dtype)); }
         catch (e) { if (/зв'язок рветься/.test(e.message)) { loading = null; throw e; } console.warn('prefetch', e); }
         postMessage({ type: 'load', p: { status: 'phase', text: 'запускаю модель…' } });
-        asr = M.ctc ? await loadCtc(M, t) : await pipeline('automatic-speech-recognition', M.id, { ...t, progress_callback: p => postMessage({ type: 'load', p }) });
+        asr = await pipeline('automatic-speech-recognition', M.id, { ...t, progress_callback: p => postMessage({ type: 'load', p }) });
         dev = t.device; return asr;
       } catch (e) { last = e; console.warn('ASR', t.device, e); }
     }
@@ -201,7 +165,6 @@ async function handle({ id, cmd, audio, model, mode }) {
   try {
     await load(model);
     if (cmd === 'load') return postMessage({ id, type: 'ready', dev });
-    if (asr.ctc) { const text = await runCtc(audio); postMessage({ id, type: 'tok', t: text }); return postMessage({ id, type: 'done', text, lang: '', dev }); }
     // v228: слова — одразу, як модель їх видає (видно, що робота йде)
     const streamer = new WhisperTextStreamer(asr.tokenizer, { skip_prompt: true, callback_function: t => postMessage({ id, type: 'tok', t }) });
     let text = null, lang = 'ukrainian';

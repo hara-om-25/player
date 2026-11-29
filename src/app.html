@@ -1117,7 +1117,6 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
     <label class="srow"><input type="radio" name="asrModel" value="turbo"><span class="sl">Whisper large-v3-turbo<small>≈ 540 МБ · краще розпізнає українську, повільніше</small></span></label>
     <label class="srow"><input type="radio" name="asrModel" value="large"><span class="sl">Whisper large-v3<small>≈ 930 МБ · найбільша й найточніша, але найповільніша; планшету потрібно багато пам'яті</small></span></label>
     <label class="srow"><input type="radio" name="asrModel" value="small"><span class="sl">Whisper small<small>≈ 390 МБ · швидше, але більше помилок</small></span></label>
-    <label class="srow"><input type="radio" name="asrModel" value="ctc"><span class="sl">wav2vec2 «як чути» — для суржику<small>≈ 340 МБ. Інший тип моделі: не знає мов і нічого не перекладає — пише літерами те, що чує, слово за словом; суржик лишається суржиком, російські слова — українськими літерами («сєводня»). Без розділових знаків і великих літер, помилок більше, ніж у Whisper. «Мова тексту» на неї не діє</small></span></label>
     <div class="sl asrhd">Мова тексту</div>
     <label class="srow"><input type="radio" name="asrLang" value="auto"><span class="sl">Як чути<small>Кожні ~10 с модель сама визначає мову й пише нею, без перекладу: російське — російською, українське — українською; суржик — мовою, якої в шматку більше</small></span></label>
     <label class="srow"><input type="radio" name="asrLang" value="uk"><span class="sl">Завжди українською<small>Російське мовлення модель перекладатиме українською</small></span></label>
@@ -3409,8 +3408,7 @@ $('dlgInput').addEventListener('keydown', e => {
 });
 // v223: розпізнавання мови (Whisper small у фоновому потоці asr/worker.js) — від мітки до наступної, шматками по 30 с
 const ASR_MODELS = { turbo: ['Whisper large-v3-turbo', '≈ 540 МБ', 'onnx-community/whisper-large-v3-turbo/'], large: ['Whisper large-v3', '≈ 930 МБ', 'onnx-community/whisper-large-v3-ONNX/'],
-  small: ['Whisper small', '≈ 390 МБ', 'onnx-community/whisper-small/'],
-  ctc: ['wav2vec2 «як чути»', '≈ 340 МБ', 'XDcobra/wav2vec2-large-xlsr-53-ukrainian-ONNX/'] };   // v231   // v225; [2] — шлях моделі в адресах кешу transformers.js
+  small: ['Whisper small', '≈ 390 МБ', 'onnx-community/whisper-small/'] };   // v225; [2] — шлях моделі в адресах кешу transformers.js
 // v226: завантажені моделі в ⚙ — розмір і «Видалити» (кеш «transformers-cache», куди transformers.js кладе файли моделей)
 // v251: сховище моделей (IndexedDB «asr-models», пише фоновий потік asr/worker.js)
 function mdbOpen() { return new Promise((res, rej) => { const r = indexedDB.open('asr-models', 1); r.onupgradeneeded = () => { r.result.createObjectStore('files'); r.result.createObjectStore('parts'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
@@ -3439,8 +3437,18 @@ async function asrCached() {
   return out;
 }
 const mb = n => n >= 1073741824 ? (n / 1073741824).toFixed(1).replace('.', ',') + ' ГБ' : Math.round(n / 1048576) + ' МБ';
+// v255: модель wav2vec2 «як чути» прибрано (рішення користувача) — її файли й налаштування стираються самі
+async function dropCtc() {
+  try { localStorage.removeItem('asrLoaded.ctc'); if (getSetting('asrModel', 'turbo') === 'ctc') setSetting('asrModel', 'turbo'); } catch (e) {}
+  const del = [];
+  for (const st of ['files', 'parts']) for (const [k] of await mdbList(st)) if (k.includes('/XDcobra/wav2vec2')) del.push([st, k]);
+  if (del.length) await mdbDelete(del);
+}
+let ctcGone = null;
+if (FEAT.wave) setTimeout(() => { ctcGone = ctcGone || dropCtc().catch(e => console.warn(e)); }, 4000);
 async function showAsrDl() {
   if (!FEAT.wave) return;
+  try { await (ctcGone = ctcGone || dropCtc()); } catch (e) { console.warn(e); }
   const box = $('asrDl'), have = await asrCached(), ks = Object.keys(have);
   $('asrTotal').textContent = ks.length ? 'разом ' + mb(ks.reduce((a, k) => a + have[k].n, 0)) + ' на планшеті' : 'немає — модель завантажиться під час першого розпізнавання';
   // v238: чи браузер не зітре моделі сам (постійне сховище) і скільки місця зайнято
@@ -6983,7 +6991,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v254';
+const APP_VER = 'v255';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
