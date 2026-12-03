@@ -286,6 +286,23 @@ body.drawing header, body.drawing .panel.side, body.drawing .footer, body.drawin
 .item .note svg, .item .acts .retime svg { width: 24px; height: 24px; display: block; pointer-events: none; }
 #dlgNote { width: min(760px, calc(100vw - 32px)); }
 #dlgNote h3 { margin: 0 0 10px; font-size: 17px; }
+/* v257: «+» — виділений текст нотатки в TEXT файлу; TEXT — зібраний текст з усіх міток файлу */
+#dlgNote h3 { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+#dlgNote h3 > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dlgNoteAdd { flex: none; width: 56px; height: 44px; padding: 0; margin: -6px -6px 0 0; background: none !important; border: 0 !important; box-shadow: none; color: var(--accent) !important; font-size: 48px; font-weight: 300; line-height: 40px; }
+#dlgNoteAdd:disabled { opacity: .3; }
+#btnText { display: none; }
+body.f-wave #btnText { display: inline-block; font-size: 15px; font-weight: 800; padding: 8px 14px; letter-spacing: .06em; }
+#dlgTxt { width: min(860px, calc(100vw - 32px)); }
+#dlgTxt h3 { margin: 0 0 10px; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dlgTxtText { display: block; width: 100%; box-sizing: border-box; height: min(52vh, 480px); resize: none; padding: 10px 12px; font: inherit; font-size: 18px; line-height: 1.4;
+  background: var(--bg); color: #8fe388; border: 1px solid #6f7378; border-radius: 8px; user-select: text; -webkit-user-select: text; }
+#dlgTxtText:focus { border-color: #9a9ea4; outline: none; }
+#dlgTxt .row { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 12px; }
+#dlgTxt .row button { height: 48px; min-width: 110px; }
+#dlgTxt .row button.nico { min-width: 0; width: 48px; padding: 10px; background: var(--surf2); color: #8fe388; border: 1px solid #8fe388; }
+#dlgTxt .row button.nico svg { width: 100%; height: 100%; display: block; }
+#dlgTxt .row .sp { flex: 1; }
 #dlgNoteText { display: block; width: 100%; box-sizing: border-box; height: min(42vh, 360px); resize: none; padding: 10px 12px; font: inherit; font-size: 18px; line-height: 1.4;
   background: var(--surf2); color: #8fe388; border: 1px solid #9a9ea4; border-radius: 10px; user-select: text; outline: none; }   /* v222: світло-зелені літери, світло-сіра обводка */
 #dlgNoteText:focus { border-color: #9a9ea4; outline: none; }
@@ -942,6 +959,7 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
   <button id="btnBackup" class="hbtn" title="Зберегти всі мітки й фрагменти у файл (резервна копія)">Експорт</button>
   <button id="btnRestore" class="hbtn" title="Відновити мітки й фрагменти з резервної копії">Імпорт</button>
   <input type="file" id="restoreInput" accept=".json,application/json" hidden>
+  <button id="btnText" class="hbtn" title="Текст, зібраний «+» з нотаток усіх міток цього файлу">TEXT</button>
   <button id="btnInstall" class="accent" title="Встановити як окремий застосунок">Встановити</button>
   <button id="btnAI" title="Обробка: стабілізація й об’єкти">🎯</button>
   <button id="btnSet" title="Налаштування"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M10.3 2.5h3.4l.5 2.6 1.9.8 2.2-1.5 2.4 2.4-1.5 2.2.8 1.9 2.6.5v3.4l-2.6.5-.8 1.9 1.5 2.2-2.4 2.4-2.2-1.5-1.9.8-.5 2.6h-3.4l-.5-2.6-1.9-.8-2.2 1.5-2.4-2.4 1.5-2.2-.8-1.9-2.6-.5v-3.4l2.6-.5.8-1.9-1.5-2.2 2.4-2.4 2.2 1.5 1.9-.8z"/><circle cx="12" cy="12" r="3.4"/></svg></button>
@@ -1089,9 +1107,16 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
 
 <dialog id="dlgNote">   <!-- v221: нотатки до мітки (аудіоплеєр) -->
   <form method="dialog" id="dlgNoteForm">
-    <h3 id="dlgNoteTitle"></h3>
+    <h3><span id="dlgNoteTitle"></span><button type="button" id="dlgNoteAdd" title="Додати виділений текст у TEXT цього файлу">+</button></h3>
     <textarea id="dlgNoteText" rows="8" autocomplete="off" placeholder="Нотатки до мітки…"></textarea>
     <div class="row"><button type="button" id="dlgNoteAsr" title="Розпізнати мову від цієї мітки до наступної й дописати сюди"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>Розпізнати</span></button><button type="button" id="dlgNoteCopy" class="nico" title="Копіювати весь текст нотатки"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/></svg></button><button type="button" id="dlgNotePaste" class="nico" title="Вставити з буфера обміну"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="17" rx="2"/><path d="M9 4.5V3.5h6v1"/><path d="M9 3h6v3H9z"/><path d="M9 12h6M9 16h4"/></svg></button><span id="dlgNoteProg"></span><button type="button" id="dlgNoteCancel">Скасувати</button><button class="accent" id="dlgNoteOk">Зберегти</button></div>
+  </form>
+</dialog>
+<dialog id="dlgTxt">   <!-- v257: TEXT — виділені шматки нотаток усіх міток файлу (data.text) -->
+  <form method="dialog" id="dlgTxtForm">
+    <h3 id="dlgTxtTitle"></h3>
+    <textarea id="dlgTxtText" rows="10" autocomplete="off" placeholder="Тут порожньо. У нотатці мітки виділіть текст і натисніть «+» — він додасться сюди."></textarea>
+    <div class="row"><button type="button" id="dlgTxtCopy" class="nico" title="Копіювати весь текст"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/></svg></button><button type="button" id="dlgTxtFile" class="nico" title="Зберегти у файл .txt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v4.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V14"/><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/></svg></button><span class="sp"></span><button type="button" id="dlgTxtCancel">Скасувати</button><button class="accent" id="dlgTxtOk">Зберегти</button></div>
   </form>
 </dialog>
 
@@ -3619,7 +3644,18 @@ function askNote(m) {   // v221: вікно нотаток — багато ря
       const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
       ta.setRangeText(v, a, b, 'end'); ta.focus(); syncCopy();
     };
-    const done = v => { stopAsr(); d.close(); resolve(v); };
+    // v257: «+» — виділений текст у TEXT файлу (порожній рядок, потім текст)
+    const add = $('dlgNoteAdd'), selTxt = () => ta.value.slice(ta.selectionStart || 0, ta.selectionEnd || 0).trim();
+    const syncAdd = () => { add.disabled = !selTxt(); };
+    add.onpointerdown = e => e.preventDefault();   // щоб поле не втратило виділення
+    add.onclick = () => {
+      const v = selTxt(); if (!v) return toast('Спершу виділіть текст у нотатці', 2400);
+      const t0 = (data.text || '').replace(/\s+$/, '');
+      data.text = (t0 ? t0 + '\n\n' : '') + v; save();
+      toast('Додано в TEXT', 1800);
+    };
+    document.addEventListener('selectionchange', syncAdd); ta.addEventListener('select', syncAdd); ta.addEventListener('keyup', syncAdd); ta.addEventListener('pointerup', () => setTimeout(syncAdd, 0)); syncAdd();
+    const done = v => { document.removeEventListener('selectionchange', syncAdd); stopAsr(); d.close(); resolve(v); };
     $('dlgNoteCancel').onclick = () => done(null);
     d.oncancel = e => { e.preventDefault(); done(null); };
     $('dlgNoteForm').onsubmit = e => { e.preventDefault(); done(ta.value.replace(/\s+$/, '')); };
@@ -6911,6 +6947,30 @@ async function exportClip(clip) {
   }
 }
 
+/* ═════════ v257: TEXT — зібраний текст файлу ═════════ */
+$('btnText').onclick = () => {
+  if (cur < 0 || !data) return toast('Спершу відкрийте файл', 2000);
+  const d = $('dlgTxt'), ta = $('dlgTxtText'), nm = tracks[cur].file.name;
+  $('dlgTxtTitle').textContent = 'TEXT — ' + nm; ta.value = data.text || '';
+  const done = () => d.close();
+  $('dlgTxtCancel').onclick = done;
+  d.oncancel = e => { e.preventDefault(); done(); };
+  $('dlgTxtForm').onsubmit = e => { e.preventDefault(); data.text = ta.value.replace(/\s+$/, ''); save(); toast('TEXT збережено', 1500); done(); };
+  $('dlgTxtCopy').onclick = async () => {
+    const v = ta.value; if (!v.trim()) return toast('TEXT порожній', 1500);
+    try { await navigator.clipboard.writeText(v); } catch (e) { ta.focus(); ta.select(); try { document.execCommand('copy'); } catch (e2) {} }
+    toast('TEXT скопійовано', 1500);
+  };
+  $('dlgTxtFile').onclick = () => {
+    const v = ta.value; if (!v.trim()) return toast('TEXT порожній', 1500);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + v.replace(/\r?\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' }));
+    a.download = nm.replace(/\.[^.]+$/, '') + '.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  };
+  d.showModal();
+  setTimeout(() => { const n = ta.value.length; ta.setSelectionRange(n, n); ta.scrollTop = ta.scrollHeight; }, 30);
+};
+
 /* ═════════ резервна копія ═════════ */
 $('btnBackup').onclick = () => {
   save();
@@ -6954,7 +7014,7 @@ $('restoreInput').onchange = async e => {
 
 /* ═════════ клавіатура та системні кнопки ═════════ */
 document.addEventListener('keydown', e => {
-  if (e.target.matches('input, textarea') || $('dlg').open || $('dlgNote').open) return;   // v221: у нотатках пробіл — це пробіл
+  if (e.target.matches('input, textarea') || $('dlg').open || $('dlgNote').open || $('dlgTxt').open) return;   // v221: у нотатках пробіл — це пробіл
   if (Draw.editing) return;                          // малюємо — клавіші застосунку не діють
   const k = e.key;
   if (k === ' ') { e.preventDefault(); togglePlay(); }
@@ -6988,7 +7048,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v256';
+const APP_VER = 'v257';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
