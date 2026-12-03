@@ -1119,7 +1119,7 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
 
 <dialog id="dlgNote">   <!-- v221: нотатки до мітки (аудіоплеєр) -->
   <form method="dialog" id="dlgNoteForm">
-    <h3><span id="dlgNoteTitle"></span><button type="button" id="dlgNoteAdd" title="Додати виділений текст у TEXT цього файлу">+</button></h3>
+    <h3><span id="dlgNoteTitle"></span><button type="button" id="dlgNoteAdd" title="Додати виділений текст в «Обрані слова»">+</button></h3>
     <textarea id="dlgNoteText" rows="8" autocomplete="off" placeholder="Нотатки до мітки…"></textarea>
     <div class="row"><button type="button" id="dlgNoteAsr" title="Розпізнати мову від цієї мітки до наступної й дописати сюди"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>Розпізнати</span></button><button type="button" id="dlgNoteCopy" class="nico" title="Копіювати весь текст нотатки"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/></svg></button><button type="button" id="dlgNotePaste" class="nico" title="Вставити з буфера обміну"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="17" rx="2"/><path d="M9 4.5V3.5h6v1"/><path d="M9 3h6v3H9z"/><path d="M9 12h6M9 16h4"/></svg></button><span id="dlgNoteProg"></span><button type="button" id="dlgNoteCancel">Скасувати</button><button class="accent" id="dlgNoteOk">Зберегти</button></div>
   </form>
@@ -6987,8 +6987,8 @@ $('btnText').onclick = () => {
     try { localStorage.setItem(f.k, JSON.stringify(o)); } catch (e) {}
     if (cur >= 0 && tracks[cur].key === f.k && data) { data.text = o.text; data.textOff = o.textOff; }
   };
-  side.innerHTML = '<button type="button" class="tf all">TEXT</button>' + files.map(f => `<button type="button" class="tf${f.off ? ' off' : ''}"></button>`).join('')
-    + '<div class="thint">TEXT — увесь текст. Дотик по файлу — лише його текст. Подвійний дотик — прибрати файл із загального тексту (ще раз — повернути)</div>';
+  side.innerHTML = '<button type="button" class="tf all">ОБРАНІ СЛОВА</button>' + files.map(f => `<button type="button" class="tf${f.off ? ' off' : ''}"></button>`).join('')
+    + '<div class="thint">ОБРАНІ СЛОВА — увесь текст. Дотик по файлу — лише його текст. Подвійний дотик — прибрати файл із загального тексту (ще раз — повернути)</div>';
   const bs = side.querySelectorAll('.tf');
   files.forEach((f, i) => { bs[i + 1].textContent = f.nm; });
   bs.forEach((b, i) => {
@@ -6998,17 +6998,17 @@ $('btnText').onclick = () => {
   const done = () => d.close();
   $('dlgTxtCancel').onclick = done;
   d.oncancel = e => { e.preventDefault(); done(); };
-  $('dlgTxtForm').onsubmit = e => { e.preventDefault(); keep(); files.forEach(writeFile); toast('TEXT збережено', 1500); done(); };
+  $('dlgTxtForm').onsubmit = e => { e.preventDefault(); keep(); files.forEach(writeFile); toast('Обрані слова збережено', 1500); done(); };
   $('dlgTxtCopy').onclick = async () => {
-    const v = ta.value; if (!v.trim()) return toast('TEXT порожній', 1500);
+    const v = ta.value; if (!v.trim()) return toast('Обраних слів немає', 1500);
     try { await navigator.clipboard.writeText(v); } catch (e) { const ro = ta.readOnly; ta.readOnly = false; ta.focus(); ta.select(); try { document.execCommand('copy'); } catch (e2) {} ta.readOnly = ro; }
-    toast('TEXT скопійовано', 1500);
+    toast('Обрані слова скопійовано', 1500);
   };
   $('dlgTxtFile').onclick = () => {
-    const v = ta.value; if (!v.trim()) return toast('TEXT порожній', 1500);
+    const v = ta.value; if (!v.trim()) return toast('Обраних слів немає', 1500);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + v.replace(/\r?\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' }));
-    a.download = (sel < 0 ? 'TEXT ' + new Date().toISOString().slice(0, 10) : files[sel].nm.replace(/\.[^.]+$/, '')) + '.txt';
+    a.download = (sel < 0 ? 'Обрані слова ' + new Date().toISOString().slice(0, 10) : files[sel].nm.replace(/\.[^.]+$/, '')) + '.txt';
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   };
   show(); d.showModal();
@@ -7092,7 +7092,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v263';
+const APP_VER = 'v264';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
