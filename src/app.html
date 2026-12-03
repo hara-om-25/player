@@ -292,7 +292,8 @@ body.drawing header, body.drawing .panel.side, body.drawing .footer, body.drawin
 #dlgNoteAdd { flex: none; width: 56px; height: 44px; padding: 0; margin: -6px -6px 0 0; background: none !important; border: 0 !important; box-shadow: none; color: var(--accent) !important; font-size: 48px; font-weight: 300; line-height: 40px; }
 #dlgNoteAdd:disabled { opacity: .3; }
 #btnText { display: none; }
-body.f-wave #btnText { display: inline-block; font-size: 15px; font-weight: 800; padding: 8px 14px; letter-spacing: .06em; }
+body.f-wave #btnText { display: inline-block; font-size: 15px; font-weight: 800; padding: 8px 6px; letter-spacing: .06em; }
+html body.f-wave header #btnText { background: none; border: 0; color: var(--accent); }
 /* v258: TEXT — спільний для всіх файлів: ліворуч перелік файлів, праворуч текст; вікно майже на весь екран */
 #dlgTxt { width: calc(100vw - 32px); max-width: none; height: calc(100dvh - 32px); max-height: none; box-sizing: border-box; padding: 16px; }
 #dlgTxtForm { display: grid; grid-template-columns: minmax(180px, 24%) 1fr; grid-template-rows: 1fr auto; gap: 12px 14px; height: 100%; }
@@ -970,7 +971,7 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
   <button id="btnBackup" class="hbtn" title="Зберегти всі мітки й фрагменти у файл (резервна копія)">Експорт</button>
   <button id="btnRestore" class="hbtn" title="Відновити мітки й фрагменти з резервної копії">Імпорт</button>
   <input type="file" id="restoreInput" accept=".json,application/json" hidden>
-  <button id="btnText" class="hbtn" title="Текст, зібраний «+» з нотаток міток усіх файлів">TEXT</button>
+  <button id="btnText" class="hbtn" title="Обрані слова — текст, зібраний «+» з нотаток міток усіх файлів">ОБРАНІ СЛОВА</button>
   <button id="btnInstall" class="accent" title="Встановити як окремий застосунок">Встановити</button>
   <button id="btnAI" title="Обробка: стабілізація й об’єкти">🎯</button>
   <button id="btnSet" title="Налаштування"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M10.3 2.5h3.4l.5 2.6 1.9.8 2.2-1.5 2.4 2.4-1.5 2.2.8 1.9 2.6.5v3.4l-2.6.5-.8 1.9 1.5 2.2-2.4 2.4-2.2-1.5-1.9.8-.5 2.6h-3.4l-.5-2.6-1.9-.8-2.2 1.5-2.4-2.4 1.5-2.2-.8-1.9-2.6-.5v-3.4l2.6-.5.8-1.9-1.5-2.2 2.4-2.4 2.2 1.5 1.9-.8z"/><circle cx="12" cy="12" r="3.4"/></svg></button>
@@ -3663,7 +3664,7 @@ function askNote(m) {   // v221: вікно нотаток — багато ря
       const v = selTxt(); if (!v) return toast('Спершу виділіть текст у нотатці', 2400);
       const t0 = (data.text || '').replace(/\s+$/, '');
       data.text = (t0 ? t0 + '\n\n' : '') + v; if (!data.textAt) data.textAt = Date.now(); save();
-      toast('Додано в TEXT', 1800);
+      toast('Додано в «Обрані слова»', 1800);
     };
     document.addEventListener('selectionchange', syncAdd); ta.addEventListener('select', syncAdd); ta.addEventListener('keyup', syncAdd); ta.addEventListener('pointerup', () => setTimeout(syncAdd, 0)); syncAdd();
     const done = v => { document.removeEventListener('selectionchange', syncAdd); stopAsr(); d.close(); resolve(v); };
@@ -7091,7 +7092,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v262';
+const APP_VER = 'v263';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
