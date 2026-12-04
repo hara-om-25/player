@@ -779,6 +779,8 @@ html body.f-wave #dlgSet .sc1 > label.srow:first-of-type { margin-top: 14px; }
 #memList .mrow button { flex: none; height: 40px; padding: 0 12px; font-size: 14px; background: var(--surf2); color: #ff8a80; border: 1px solid #ff8a80; }
 #asrDl .srow { margin-top: 8px; }
 #asrDl .srow button { background: var(--surf2); color: #ff8a80; border: 1px solid #ff8a80; }
+html body #dlgSet #btnFavClear { background: var(--surf2); color: #ff8a80; border: 1px solid #ff8a80; height: 44px; padding: 0 14px; font-size: 15px; white-space: nowrap; }   /* v270 */
+#btnFavClear:disabled { opacity: .35; }
 #dlgSet .sasr input[type=radio] { width: 24px; height: 24px; flex: none; accent-color: #8fe388; }
 /* v227: невибраний перемикач — жовте кільце (не біле), вибраний — зелений; «Готово» — як «Видалити» */
 #dlgSet .sasr input[type=radio] { appearance: none; -webkit-appearance: none; margin: 0; border-radius: 50%; border: 2px solid var(--accent); background: var(--surf2); display: grid; place-content: center; cursor: pointer; }
@@ -1167,6 +1169,8 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
     <div class="sl asrhd">Завантажені моделі<small id="asrTotal">рахую…</small></div>
     <div id="asrDl"></div>
     <div class="snote" id="asrStore"></div>
+    <div class="sl asrhd">Обрані слова<small id="favSum"></small></div>   <!-- v270 -->
+    <div class="srow" id="favRow"><span class="sl"><small style="color:var(--dim)">Прибрати з «Обраних слів» усіх файлів. Нотатки міток лишаються.</small></span><button type="button" id="btnFavClear">Очистити обрані слова</button></div>
   </div>
   <div class="snote" id="setNote"></div>
   <div id="memBox"><div class="sl asrhd">Пам'ять планшета<small id="memSum">рахую…</small></div><div id="memList"></div></div>
@@ -4100,7 +4104,7 @@ async function showSet() {
   $('setSysFs').checked = !!getSetting('sysFs', false);
   document.querySelectorAll('#dlgSet input[name=asrModel]').forEach(r => { r.checked = r.value === asrModel(); });
   document.querySelectorAll('#dlgSet input[name=asrLang]').forEach(r => { r.checked = r.value === asrLang(); });
-  showAsrDl();
+  showAsrDl(); showFav();
   const can = !!window.showDirectoryPicker;
   $('setOpenBtn').disabled = $('setSaveBtn').disabled = !can;
   $('setNote').textContent = can ? '' : 'Цей браузер не дає обирати папки: «+» відкриває звичайне вікно вибору, а шматки зберігаються в «Завантаження».';
@@ -4173,6 +4177,25 @@ async function pickDir(key, mode) {
   } catch (err) { if (err.name !== 'AbortError') toast('Не вдалося обрати папку: ' + (err.message || err), 2500); }
 }
 $('btnSet').onclick = showSet;
+// v270: ⚙ → «Очистити обрані слова» — data.text (і textAt / textOff) у всіх файлах; нотатки не чіпає
+const favKeys = () => { const r = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(PREFIX) && (load(k).text || '').trim()) r.push(k); } return r; };
+function showFav() {
+  if (cur >= 0 && data) save();
+  const n = favKeys().length;
+  $('favSum').textContent = n ? 'є у ' + n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'файлі' : 'файлах') : 'порожньо';
+  $('btnFavClear').disabled = !n;
+}
+$('btnFavClear').onclick = async () => {
+  const ks = favKeys(); if (!ks.length) return;
+  const c = await pick('Очистити обрані слова?', 'Усі обрані слова з ' + ks.length + ' ' + (ks.length === 1 ? 'файлу' : 'файлів') + ' буде стерто. Нотатки міток лишаться.', ['Очистити']);
+  if (c !== 0) return;
+  for (const k of ks) {
+    const isCur = cur >= 0 && tracks[cur].key === k && data, o = isCur ? data : load(k);
+    delete o.text; delete o.textAt; delete o.textOff;
+    if (isCur) save(); else try { localStorage.setItem(k, JSON.stringify(o)); } catch (e) {}
+  }
+  toast('Обрані слова очищено', 1800); showFav();
+};
 document.querySelectorAll('#dlgSet input[name=asrModel]').forEach(r => { r.onchange = () => { if (r.checked) setSetting('asrModel', r.value); }; });
 document.querySelectorAll('#dlgSet input[name=asrLang]').forEach(r => { r.onchange = () => { if (r.checked) setSetting('asrLang', r.value); }; });
 $('setOpenBtn').onclick = () => pickDir('dir:open', 'read');
@@ -7180,7 +7203,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v269';
+const APP_VER = 'v270';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
