@@ -7010,6 +7010,8 @@ async function exportClip(clip) {
 /* ═════════ v257: TEXT — зібраний текст файлу ═════════ */
 // v258: TEXT спільний для всіх файлів: ліворуч файли, з яких узято текст; «TEXT» — увесь текст (крім вимкнених),
 // дотик по файлу — лише його текст (можна правити); подвійний дотик — вимкнути / увімкнути файл у загальному тексті (data.textOff)
+// v268: «ОБРАНІ СЛОВА» теж можна правити; зміни шматків дублюються в нотатки міток файлу, звідки їх узято
+const splitChunks = t => (t || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean);
 $('btnText').onclick = () => {
   save();
   const d = $('dlgTxt'), ta = $('dlgTxtText'), side = $('dlgTxtSide');
@@ -7017,29 +7019,64 @@ $('btnText').onclick = () => {
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i); if (!k.startsWith(PREFIX)) continue;
     const o = load(k); if (!(o.text || '').trim()) continue;
-    files.push({ k, o, nm: o.name || k.slice(PREFIX.length).replace(/\|\d+$/, ''), text: o.text, off: !!o.textOff });
+    files.push({ k, o, nm: o.name || k.slice(PREFIX.length).replace(/\|\d+$/, ''), chunks: splitChunks(o.text), rep: [], off: !!o.textOff });
   }
   files.sort((x, y) => (x.o.textAt || 0) - (y.o.textAt || 0) || x.nm.localeCompare(y.nm));
   let sel = -1;                                   // -1 — увесь текст
-  const allText = () => files.filter(f => !f.off).map(f => f.text.replace(/\s+$/, '')).join('\n\n');
-  const keep = () => { if (sel >= 0) files[sel].text = ta.value; };
+  // шматки, що зараз у полі: [{f, i}] — файл і номер шматка в ньому
+  const recs = () => (sel < 0 ? files.filter(f => !f.off) : [files[sel]]).flatMap(f => f.chunks.map((c, i) => ({ f, i })));
+  let shown = [];
+  // зміни в полі → у шматки файлів: незмінені шматки — на місці; змінений — заміна (і в нотатках); зайві старі — прибрати; нові — до файлу сусіднього шматка
+  const keep = () => {
+    const old = shown.map(r => r.f.chunks[r.i]), nw = splitChunks(ta.value);
+    if (old.length === nw.length && old.every((x, i) => x === nw[i])) return;
+    const n = old.length, m = nw.length, L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = old[i] === nw[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = new Map(files.map(f => [f, []])), keepOff = new Set(shown.map(r => r.f));
+    files.forEach(f => { if (!keepOff.has(f)) out.set(f, f.chunks.slice()); });
+    let last = sel >= 0 ? files[sel] : (shown[0] && shown[0].f) || files.find(f => !f.off);
+    const flush = (os, ns) => {                       // незбіжна ділянка: пари по черзі
+      const k = Math.min(os.length, ns.length);
+      for (let q = 0; q < k; q++) { const r = os[q]; r.f.rep.push([r.f.chunks[r.i], ns[q]]); out.get(r.f).push(ns[q]); last = r.f; }
+      for (let q = k; q < ns.length; q++) if (last) out.get(last).push(ns[q]);
+      if (os.length) last = os[os.length - 1].f;
+    };
+    let i = 0, j = 0, os = [], ns = [];
+    while (i < n || j < m) {
+      if (i < n && j < m && old[i] === nw[j]) { flush(os, ns); os = []; ns = []; out.get(shown[i].f).push(old[i]); last = shown[i].f; i++; j++; }
+      else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) ns.push(nw[j++]);
+      else os.push(shown[i++]);
+    }
+    flush(os, ns);
+    if (!last && nw.length) return;                  // нема куди покласти
+    files.forEach(f => { f.chunks = out.get(f); });
+  };
   const show = () => {
     side.querySelectorAll('.tf').forEach((b, i) => b.classList.toggle('on', i - 1 === sel));
-    ta.value = sel < 0 ? allText() : files[sel].text; ta.readOnly = sel < 0;
+    shown = recs(); ta.value = shown.map(r => r.f.chunks[r.i]).join('\n\n'); ta.readOnly = false;
     ta.placeholder = files.length ? '' : 'Тут порожньо. У нотатці мітки виділіть текст і натисніть «+» — він додасться сюди.';
   };
   const writeFile = f => {
-    const o = load(f.k); o.text = f.text.replace(/\s+$/, ''); if (f.off) o.textOff = true; else delete o.textOff;
-    try { localStorage.setItem(f.k, JSON.stringify(o)); } catch (e) {}
-    if (cur >= 0 && tracks[cur].key === f.k && data) { data.text = o.text; data.textOff = o.textOff; }
+    const isCur = cur >= 0 && tracks[cur].key === f.k && data;
+    const o = isCur ? data : load(f.k);
+    o.text = f.chunks.join('\n\n'); if (f.off) o.textOff = true; else delete o.textOff;
+    for (const [a, b] of f.rep) for (const mk of o.marks || []) if (mk.note && mk.note.includes(a)) { mk.note = mk.note.replace(a, () => b); break; }
+    f.rep = [];
+    if (isCur) { save(); renderMarks(); } else try { localStorage.setItem(f.k, JSON.stringify(o)); } catch (e) {}
   };
   side.innerHTML = '<button type="button" class="tf all">ОБРАНІ СЛОВА</button>' + files.map(f => `<button type="button" class="tf${f.off ? ' off' : ''}"></button>`).join('')
-    + '<div class="thint">ОБРАНІ СЛОВА — увесь текст. Дотик по файлу — лише його текст. Подвійний дотик — прибрати файл із загального тексту (ще раз — повернути)</div>';
+    + '<div class="thint">ОБРАНІ СЛОВА — увесь текст. Дотик по файлу — лише його текст. Подвійний дотик — прибрати файл із загального тексту (ще раз — повернути). Зміни в тексті повторюються в нотатках міток.</div>';
   const bs = side.querySelectorAll('.tf');
   files.forEach((f, i) => { bs[i + 1].textContent = f.nm; });
   bs.forEach((b, i) => {
     b.onclick = () => { keep(); sel = i - 1; show(); };
-    if (i) b.ondblclick = () => { const f = files[i - 1]; f.off = !f.off; b.classList.toggle('off', f.off); writeFile(Object.assign({}, f, { text: load(f.k).text || '' })); show(); };
+    if (i) b.ondblclick = () => {
+      keep(); const f = files[i - 1]; f.off = !f.off; b.classList.toggle('off', f.off);
+      const isCur = cur >= 0 && tracks[cur].key === f.k && data, o = isCur ? data : load(f.k);
+      if (f.off) o.textOff = true; else delete o.textOff;
+      if (isCur) save(); else try { localStorage.setItem(f.k, JSON.stringify(o)); } catch (e) {}
+      show();
+    };
   });
   const done = () => d.close();
   $('dlgTxtCancel').onclick = done;
@@ -7047,7 +7084,7 @@ $('btnText').onclick = () => {
   $('dlgTxtForm').onsubmit = e => { e.preventDefault(); keep(); files.forEach(writeFile); toast('Обрані слова збережено', 1500); done(); };
   $('dlgTxtCopy').onclick = async () => {
     const v = ta.value; if (!v.trim()) return toast('Обраних слів немає', 1500);
-    try { await navigator.clipboard.writeText(v); } catch (e) { const ro = ta.readOnly; ta.readOnly = false; ta.focus(); ta.select(); try { document.execCommand('copy'); } catch (e2) {} ta.readOnly = ro; }
+    try { await navigator.clipboard.writeText(v); } catch (e) { ta.focus(); ta.select(); try { document.execCommand('copy'); } catch (e2) {} }
     toast('Обрані слова скопійовано', 1500);
   };
   $('dlgTxtFile').onclick = () => {
@@ -7138,7 +7175,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v267';
+const APP_VER = 'v268';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
