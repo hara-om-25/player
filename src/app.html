@@ -7038,6 +7038,7 @@ $('btnText').onclick = () => {
     const flush = (os, ns) => {                       // незбіжна ділянка: пари по черзі
       const k = Math.min(os.length, ns.length);
       for (let q = 0; q < k; q++) { const r = os[q]; r.f.rep.push([r.f.chunks[r.i], ns[q]]); out.get(r.f).push(ns[q]); last = r.f; }
+      for (let q = k; q < os.length; q++) { const r = os[q]; r.f.rep.push([r.f.chunks[r.i], '']); }   // v269: стертий шматок — і з нотатки
       for (let q = k; q < ns.length; q++) if (last) out.get(last).push(ns[q]);
       if (os.length) last = os[os.length - 1].f;
     };
@@ -7060,12 +7061,16 @@ $('btnText').onclick = () => {
     const isCur = cur >= 0 && tracks[cur].key === f.k && data;
     const o = isCur ? data : load(f.k);
     o.text = f.chunks.join('\n\n'); if (f.off) o.textOff = true; else delete o.textOff;
-    for (const [a, b] of f.rep) for (const mk of o.marks || []) if (mk.note && mk.note.includes(a)) { mk.note = mk.note.replace(a, () => b); break; }
+    for (const [a, b] of f.rep) for (const mk of o.marks || []) if (mk.note && mk.note.includes(a)) {
+      mk.note = mk.note.replace(a, () => b);
+      if (!b) mk.note = mk.note.replace(/[ \t]{2,}/g, ' ').replace(/ +([.,!?;:])/g, '$1').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();   // v269: прибрано — без зайвих пробілів і порожніх рядків
+      break;
+    }
     f.rep = [];
     if (isCur) { save(); renderMarks(); } else try { localStorage.setItem(f.k, JSON.stringify(o)); } catch (e) {}
   };
   side.innerHTML = '<button type="button" class="tf all">ОБРАНІ СЛОВА</button>' + files.map(f => `<button type="button" class="tf${f.off ? ' off' : ''}"></button>`).join('')
-    + '<div class="thint">ОБРАНІ СЛОВА — увесь текст. Дотик по файлу — лише його текст. Подвійний дотик — прибрати файл із загального тексту (ще раз — повернути). Зміни в тексті повторюються в нотатках міток.</div>';
+    + '<div class="thint">ОБРАНІ СЛОВА — увесь текст. Дотик по файлу — лише його текст. Подвійний дотик — прибрати файл із загального тексту (ще раз — повернути). Зміни й стерте повторюються в нотатках міток.</div>';
   const bs = side.querySelectorAll('.tf');
   files.forEach((f, i) => { bs[i + 1].textContent = f.nm; });
   bs.forEach((b, i) => {
@@ -7175,7 +7180,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v268';
+const APP_VER = 'v269';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
