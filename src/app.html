@@ -3906,7 +3906,7 @@ $('playlist').addEventListener('click', e => {
   const tg = e.target.closest('[data-tog]');
   if (tg) { const t = tracks[+tg.dataset.tog]; t.closed = !t.closed; return renderPlaylist(); }
   const it = e.target.closest('.item');
-  if (it) openTrack(+it.dataset.i, !FEAT.wave);   // v265→v266: в аудіоплеєрі вибраний файл не грає сам (рішення користувача)
+  if (it) openTrack(+it.dataset.i);   // v266/v267: вибраний у списку файл не грає сам — у всіх трьох (рішення користувача)
 });
 
 const isVideo = t => /^video\//.test(t.file.type) || /\.(mp4|m4v|webm|mkv|mov|3gp|avi)$/i.test(t.file.name);
@@ -7138,7 +7138,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v266';
+const APP_VER = 'v267';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
