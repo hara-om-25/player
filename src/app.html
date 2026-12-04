@@ -291,6 +291,13 @@ body.drawing header, body.drawing .panel.side, body.drawing .footer, body.drawin
 #dlgNote h3 > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #dlgNoteAdd { flex: none; width: 56px; height: 44px; padding: 0; margin: -6px -6px 0 0; background: none !important; border: 0 !important; box-shadow: none; color: var(--accent) !important; font-size: 48px; font-weight: 300; line-height: 40px; }
 #dlgNoteAdd:disabled { opacity: .3; }
+/* v265: «−» — прибрати з «Обраних слів»; у нотатці текст, що вже в «Обраних словах», — жовтий (підкладка #dlgNoteHl під прозорими літерами поля) */
+#dlgNoteDel { flex: none; width: 56px; height: 44px; padding: 0; margin: -6px 0 0 0; background: none !important; border: 0 !important; box-shadow: none; color: var(--accent) !important; font-size: 48px; font-weight: 300; line-height: 40px; }
+#dlgNoteDel:disabled { opacity: .3; }
+#dlgNoteWrap { position: relative; background: var(--surf2); border-radius: 10px; }
+#dlgNoteHl { position: absolute; inset: 0; box-sizing: border-box; padding: 10px 12px; border: 1px solid transparent; font: inherit; font-size: 18px; line-height: 1.4; color: #8fe388;
+  white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; overflow: hidden; pointer-events: none; user-select: none; }
+#dlgNoteHl mark { background: none; color: var(--accent); }
 #btnText { display: none; }
 body.f-wave #btnText { display: inline-block; font-size: 15px; font-weight: 800; padding: 8px 6px; letter-spacing: .06em; }
 html body.f-wave header #btnText { background: none; border: 0; color: var(--accent); }
@@ -318,6 +325,9 @@ html body.f-wave header #btnText { background: none; border: 0; color: var(--acc
 #dlgNoteText { display: block; width: 100%; box-sizing: border-box; height: min(42vh, 360px); resize: none; padding: 10px 12px; font: inherit; font-size: 18px; line-height: 1.4;
   background: var(--surf2); color: #8fe388; border: 1px solid #9a9ea4; border-radius: 10px; user-select: text; outline: none; }   /* v222: світло-зелені літери, світло-сіра обводка */
 #dlgNoteText:focus { border-color: #9a9ea4; outline: none; }
+#dlgNoteText { position: relative; background: transparent; color: transparent; caret-color: #8fe388; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; scrollbar-width: none; }
+#dlgNoteText::-webkit-scrollbar { display: none; }
+#dlgNoteText::placeholder { color: #6f7378; }
 #dlgNote .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 #dlgNote .row button { height: 48px; min-width: 110px; }
 /* v223: розпізнавання мови в нотатки */
@@ -1119,8 +1129,8 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
 
 <dialog id="dlgNote">   <!-- v221: нотатки до мітки (аудіоплеєр) -->
   <form method="dialog" id="dlgNoteForm">
-    <h3><span id="dlgNoteTitle"></span><button type="button" id="dlgNoteAdd" title="Додати виділений текст в «Обрані слова»">+</button></h3>
-    <textarea id="dlgNoteText" rows="8" autocomplete="off" placeholder="Нотатки до мітки…"></textarea>
+    <h3><span id="dlgNoteTitle"></span><button type="button" id="dlgNoteDel" title="Прибрати виділений текст з «Обраних слів»">−</button><button type="button" id="dlgNoteAdd" title="Додати виділений текст в «Обрані слова»">+</button></h3>
+    <div id="dlgNoteWrap"><div id="dlgNoteHl" aria-hidden="true"></div><textarea id="dlgNoteText" rows="8" autocomplete="off" placeholder="Нотатки до мітки…"></textarea></div>
     <div class="row"><button type="button" id="dlgNoteAsr" title="Розпізнати мову від цієї мітки до наступної й дописати сюди"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>Розпізнати</span></button><button type="button" id="dlgNoteCopy" class="nico" title="Копіювати весь текст нотатки"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/></svg></button><button type="button" id="dlgNotePaste" class="nico" title="Вставити з буфера обміну"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="17" rx="2"/><path d="M9 4.5V3.5h6v1"/><path d="M9 3h6v3H9z"/><path d="M9 12h6M9 16h4"/></svg></button><span id="dlgNoteProg"></span><button type="button" id="dlgNoteCancel">Скасувати</button><button class="accent" id="dlgNoteOk">Зберегти</button></div>
   </form>
 </dialog>
@@ -3623,7 +3633,7 @@ function askNote(m) {   // v221: вікно нотаток — багато ря
       if (ta.value.trim()) {                 // v245: у нотатці вже є текст — замінити чи дописати
         const c = await pick('У нотатці вже є текст', 'Новий розпізнаний текст — замість старого чи після нього?', ['Замінити', 'Дописати']);
         if (c === null) return;
-        if (c === 0) { ta.value = ''; m.note = ''; save(); renderMarks(); syncCopy(); }
+        if (c === 0) { ta.value = ''; m.note = ''; save(); renderMarks(); syncCopy(); paint(); }
       }
       on = true; btn.classList.add('on'); btn.lastChild.textContent = 'Зупинити';
       try {
@@ -3631,17 +3641,34 @@ function askNote(m) {   // v221: вікно нотаток — багато ря
         const ok = await ASR.transcribe(m, txt => {          // текст — одразу в поле й у нотатки мітки (щоб не загубився)
           const t0 = ta.value.replace(/\s+$/, '');
           ta.value = t0 + (t0 ? (added ? ' ' : '\n\n') : '') + txt; added++;   // новий розпізнаний текст — з нового абзацу
-          ta.scrollTop = ta.scrollHeight; m.note = ta.value; save(); renderMarks(); syncCopy();
+          ta.scrollTop = ta.scrollHeight; m.note = ta.value; save(); renderMarks(); syncCopy(); paint();
         }, x => { if (on) st.textContent = x; });
         if (ok === false && on) st.textContent = '';
       } catch (err) { console.warn(err); st.textContent = err.message === 'зупинено' ? 'Зупинено' : 'Не вдалося: ' + (err.message || err); }
       // v246: підпис — якою моделлю розпізнано
-      if (added) { ta.value = ta.value.replace(/\s+$/, '') + '\n— розпізнано: ' + who; ta.scrollTop = ta.scrollHeight; m.note = ta.value; save(); renderMarks(); }
+      if (added) { ta.value = ta.value.replace(/\s+$/, '') + '\n— розпізнано: ' + who; ta.scrollTop = ta.scrollHeight; m.note = ta.value; save(); renderMarks(); paint(); }
       on = false; btn.classList.remove('on'); btn.lastChild.textContent = 'Розпізнати';
     };
     // v248: «Копіювати» видно лише коли в полі є текст
     const syncCopy = () => { const d = ta.value.trim() ? '' : 'none'; $('dlgNoteCopy').style.display = d; $('dlgNotePaste').style.display = d; };   // v249: і «Вставити» — лише з текстом (рішення користувача)
-    ta.oninput = syncCopy; syncCopy();
+    // v265: текст, що вже в «Обраних словах», — жовтий (підкладка під прозорими літерами поля)
+    const hl = $('dlgNoteHl');
+    const chunks = () => (data.text || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean);
+    const ranges = () => {
+      const v = ta.value, r = [];
+      for (const c of chunks()) for (let i = v.indexOf(c); i >= 0; i = v.indexOf(c, i + c.length)) r.push([i, i + c.length]);
+      r.sort((a, b) => a[0] - b[0]);
+      const m = []; for (const x of r) { const l = m[m.length - 1]; if (l && x[0] <= l[1]) l[1] = Math.max(l[1], x[1]); else m.push(x.slice()); }
+      return m;
+    };
+    const paint = () => {
+      const v = ta.value; let h = '', p = 0;
+      for (const [a, b] of ranges()) { h += esc(v.slice(p, a)) + '<mark>' + esc(v.slice(a, b)) + '</mark>'; p = b; }
+      hl.innerHTML = h + esc(v.slice(p)) + '\n ';
+      hl.scrollTop = ta.scrollTop;
+    };
+    ta.onscroll = () => { hl.scrollTop = ta.scrollTop; };
+    ta.oninput = () => { syncCopy(); paint(); syncAdd(); }; syncCopy();
     // v235: копіювати весь текст / вставити з буфера туди, де курсор
     $('dlgNoteCopy').onclick = async () => {
       const v = ta.value; if (!v.trim()) return toast('Нотатка порожня', 1500);
@@ -3654,25 +3681,44 @@ function askNote(m) {   // v221: вікно нотаток — багато ря
       try { v = await navigator.clipboard.readText(); } catch (e) { return toast('Браузер не дав прочитати буфер — утримайте палець у полі й виберіть «Вставити»', 4500); }
       if (!v) return toast('У буфері обміну немає тексту', 1500);
       const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
-      ta.setRangeText(v, a, b, 'end'); ta.focus(); syncCopy();
+      ta.setRangeText(v, a, b, 'end'); ta.focus(); syncCopy(); paint();
     };
     // v257: «+» — виділений текст у TEXT файлу (порожній рядок, потім текст)
     const add = $('dlgNoteAdd'), selTxt = () => ta.value.slice(ta.selectionStart || 0, ta.selectionEnd || 0).trim();
-    const syncAdd = () => { add.disabled = !selTxt(); };
-    add.onpointerdown = e => e.preventDefault();   // щоб поле не втратило виділення
+    const del = $('dlgNoteDel');
+    // v265: що прибере «−»: виділений текст, якщо він є в «Обраних словах», інакше — жовті шматки під виділенням / курсором
+    const delWhat = () => {
+      const v = selTxt();
+      if (v && (data.text || '').includes(v)) return { sub: v };
+      const a = ta.selectionStart || 0, b = ta.selectionEnd || a, val = ta.value;
+      const hit = chunks().filter(c => { for (let i = val.indexOf(c); i >= 0; i = val.indexOf(c, i + c.length)) if (i <= b && i + c.length >= a) return true; return false; });
+      return hit.length ? { chunks: hit } : null;
+    };
+    const syncAdd = () => { add.disabled = !selTxt(); del.disabled = !delWhat(); };
+    add.onpointerdown = del.onpointerdown = e => e.preventDefault();   // щоб поле не втратило виділення
     add.onclick = () => {
       const v = selTxt(); if (!v) return toast('Спершу виділіть текст у нотатці', 2400);
       const t0 = (data.text || '').replace(/\s+$/, '');
       data.text = (t0 ? t0 + '\n\n' : '') + v; if (!data.textAt) data.textAt = Date.now(); save();
+      paint(); syncAdd();
       toast('Додано в «Обрані слова»', 1800);
     };
-    document.addEventListener('selectionchange', syncAdd); ta.addEventListener('select', syncAdd); ta.addEventListener('keyup', syncAdd); ta.addEventListener('pointerup', () => setTimeout(syncAdd, 0)); syncAdd();
+    del.onclick = () => {
+      const w = delWhat(); if (!w) return toast('Виділіть жовтий текст — той, що вже в «Обраних словах»', 2400);
+      let t = data.text || '';
+      if (w.sub) { const i = t.indexOf(w.sub); t = t.slice(0, i) + t.slice(i + w.sub.length); }
+      else { const set = new Set(w.chunks); t = t.split(/\n\s*\n/).filter(x => !set.has(x.trim())).join('\n\n'); }
+      data.text = t.split(/\n\s*\n/).map(x => x.trim()).filter(Boolean).join('\n\n'); save();
+      paint(); syncAdd();
+      toast('Прибрано з «Обраних слів»', 1800);
+    };
+    document.addEventListener('selectionchange', syncAdd); ta.addEventListener('select', syncAdd); ta.addEventListener('keyup', syncAdd); ta.addEventListener('pointerup', () => setTimeout(syncAdd, 0)); paint(); syncAdd();
     const done = v => { document.removeEventListener('selectionchange', syncAdd); stopAsr(); d.close(); resolve(v); };
     $('dlgNoteCancel').onclick = () => done(null);
     d.oncancel = e => { e.preventDefault(); done(null); };
     $('dlgNoteForm').onsubmit = e => { e.preventDefault(); done(ta.value.replace(/\s+$/, '')); };
     d.showModal();
-    setTimeout(() => { const n = ta.value.length; ta.focus(); ta.setSelectionRange(n, n); ta.scrollTop = ta.scrollHeight; }, 30);
+    setTimeout(() => { const n = ta.value.length; ta.focus(); ta.setSelectionRange(n, n); ta.scrollTop = ta.scrollHeight; hl.scrollTop = ta.scrollTop; syncAdd(); }, 30);
   });
 }
 function ask(title, text, value, ph) {
@@ -7092,7 +7138,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v264';
+const APP_VER = 'v265';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
