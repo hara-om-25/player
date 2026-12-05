@@ -3666,14 +3666,50 @@ function askNote(m) {   // v221: вікно нотаток — багато ря
     // v265: текст, що вже в «Обраних словах», — жовтий (підкладка під прозорими літерами поля)
     const hl = $('dlgNoteHl');
     const chunks = () => (data.text || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean);
+    // v272: жовті шматки відстежуються під час правки (tr: {a, b, o — текст шматка в «Обраних словах»}); «Зберегти» переносить зміни в «Обрані слова»
+    let tr = [], prev = ta.value;
+    const initTrack = () => {
+      tr = []; const v = ta.value;
+      for (const c of chunks()) {
+        let i = v.indexOf(c);
+        while (i >= 0 && tr.some(r => i < r.b && i + c.length > r.a)) i = v.indexOf(c, i + 1);
+        if (i >= 0) tr.push({ a: i, b: i + c.length, o: c });
+      }
+      prev = v;
+    };
+    const track = () => {
+      const v = ta.value; if (v === prev) return;
+      const n = Math.min(v.length, prev.length); let p = 0, s = 0;
+      while (p < n && v[p] === prev[p]) p++;
+      while (s < n - p && v[v.length - 1 - s] === prev[prev.length - 1 - s]) s++;
+      const del = prev.length - p - s, ins = v.length - p - s, d = ins - del;
+      for (const r of tr) {
+        const tail = p === r.b && del === 0 && !/^\n/.test(v.slice(p, p + ins));   // дописано одразу в кінці шматка (не з нового рядка) — це теж шматок
+        if (p > r.b || (p === r.b && !tail)) continue;
+        if (p + del <= r.a && !(p === r.a && tail)) { r.a += d; r.b += d; continue; }
+        const na = p < r.a ? p : r.a, nb = p + del <= r.b ? r.b + d : p + ins;
+        r.a = na; r.b = Math.max(na, nb);
+      }
+      prev = v;
+    };
     const ranges = () => {
-      const v = ta.value, r = [];
-      for (const c of chunks()) for (let i = v.indexOf(c); i >= 0; i = v.indexOf(c, i + c.length)) r.push([i, i + c.length]);
-      r.sort((a, b) => a[0] - b[0]);
+      const r = tr.filter(x => x.b > x.a).map(x => [x.a, x.b]).sort((a, b) => a[0] - b[0]);
       const m = []; for (const x of r) { const l = m[m.length - 1]; if (l && x[0] <= l[1]) l[1] = Math.max(l[1], x[1]); else m.push(x.slice()); }
       return m;
     };
+    const syncFav = () => {
+      track(); const v = ta.value, cs = splitChunks(data.text); let ch = false;
+      for (const r of tr) {
+        const nv = v.slice(r.a, r.b).trim(); if (nv === r.o) continue;
+        const i = cs.indexOf(r.o); if (i < 0) continue;
+        if (nv) cs.splice(i, 1, ...splitChunks(nv)); else cs.splice(i, 1);
+        ch = true;
+      }
+      if (ch) { data.text = cs.join('\n\n'); save(); toast('Зміни перенесено в «Обрані слова»', 1800); }
+    };
+    initTrack();
     const paint = () => {
+      track();
       const v = ta.value; let h = '', p = 0;
       for (const [a, b] of ranges()) { h += esc(v.slice(p, a)) + '<mark>' + esc(v.slice(a, b)) + '</mark>'; p = b; }
       hl.innerHTML = h + esc(v.slice(p)) + '\n ';
@@ -3712,7 +3748,8 @@ function askNote(m) {   // v221: вікно нотаток — багато ря
       const v = selTxt(); if (!v) return toast('Спершу виділіть текст у нотатці', 2400);
       const t0 = (data.text || '').replace(/\s+$/, '');
       data.text = (t0 ? t0 + '\n\n' : '') + v; if (!data.textAt) data.textAt = Date.now(); save();
-      paint(); syncAdd();
+      track(); const s0 = (ta.selectionStart || 0) + ta.value.slice(ta.selectionStart || 0, ta.selectionEnd || 0).indexOf(v);
+      tr.push({ a: s0, b: s0 + v.length, o: v }); paint(); syncAdd();   // v272: новий шматок — одразу під наглядом
       toast('Додано в «Обрані слова»', 1800);
     };
     del.onclick = () => {
@@ -3721,14 +3758,14 @@ function askNote(m) {   // v221: вікно нотаток — багато ря
       if (w.sub) { const i = t.indexOf(w.sub); t = t.slice(0, i) + t.slice(i + w.sub.length); }
       else { const set = new Set(w.chunks); t = t.split(/\n\s*\n/).filter(x => !set.has(x.trim())).join('\n\n'); }
       data.text = t.split(/\n\s*\n/).map(x => x.trim()).filter(Boolean).join('\n\n'); save();
-      paint(); syncAdd();
+      initTrack(); paint(); syncAdd();
       toast('Прибрано з «Обраних слів»', 1800);
     };
     document.addEventListener('selectionchange', syncAdd); ta.addEventListener('select', syncAdd); ta.addEventListener('keyup', syncAdd); ta.addEventListener('pointerup', () => setTimeout(syncAdd, 0)); paint(); syncAdd();
     const done = v => { document.removeEventListener('selectionchange', syncAdd); stopAsr(); d.close(); resolve(v); };
     $('dlgNoteCancel').onclick = () => done(null);
     d.oncancel = e => { e.preventDefault(); done(null); };
-    $('dlgNoteForm').onsubmit = e => { e.preventDefault(); done(ta.value.replace(/\s+$/, '')); };
+    $('dlgNoteForm').onsubmit = e => { e.preventDefault(); syncFav(); done(ta.value.replace(/\s+$/, '')); };
     d.showModal();
     setTimeout(() => { const n = ta.value.length; ta.focus(); ta.setSelectionRange(n, n); ta.scrollTop = ta.scrollHeight; hl.scrollTop = ta.scrollTop; syncAdd(); }, 30);
   });
@@ -7089,7 +7126,7 @@ $('btnText').onclick = () => {
   };
   const show = () => {
     side.querySelectorAll('.tf').forEach((b, i) => b.classList.toggle('on', i - 1 === sel));
-    shown = recs(); ta.value = shown.map(r => r.f.chunks[r.i]).join('\n\n'); ta.readOnly = false;
+    shown = recs(); ta.value = shown.map(r => r.f.chunks[r.i]).join('\n\n'); ta.readOnly = true;   // v272: тут лише читання — правити в нотатках міток
     ta.placeholder = files.length ? '' : 'Тут порожньо. У нотатці мітки виділіть текст і натисніть «+» — він додасться сюди.';
   };
   const writeFile = f => {
@@ -7105,7 +7142,7 @@ $('btnText').onclick = () => {
     if (isCur) { save(); renderMarks(); } else try { localStorage.setItem(f.k, JSON.stringify(o)); } catch (e) {}
   };
   side.innerHTML = '<button type="button" class="tf all">ОБРАНІ СЛОВА</button>' + files.map(f => `<button type="button" class="tf${f.off ? ' off' : ''}"></button>`).join('')
-    + '<div class="thint">ОБРАНІ СЛОВА — увесь текст. Дотик по файлу — лише його текст. Подвійний дотик — прибрати файл із загального тексту (ще раз — повернути). Зміни й стерте повторюються в нотатках міток.</div>';
+    + '<div class="thint">ОБРАНІ СЛОВА — увесь текст. Дотик по файлу — лише його текст. Подвійний дотик — прибрати файл із загального тексту (ще раз — повернути). Правити — у нотатці мітки: зміни в жовтому тексті після «Зберегти» з\'являться тут.</div>';
   const bs = side.querySelectorAll('.tf');
   files.forEach((f, i) => { bs[i + 1].textContent = f.nm; });
   bs.forEach((b, i) => {
@@ -7134,6 +7171,7 @@ $('btnText').onclick = () => {
     a.download = (sel < 0 ? 'Обрані слова ' + new Date().toISOString().slice(0, 10) : files[sel].nm.replace(/\.[^.]+$/, '')) + '.txt';
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   };
+  $('dlgTxtOk').style.display = 'none'; $('dlgTxtCancel').textContent = 'Закрити';   // v272: без правки — лише «Закрити»
   show(); d.showModal();
   setTimeout(() => { ta.scrollTop = 0; }, 30);
 };
@@ -7215,7 +7253,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v271';
+const APP_VER = 'v272';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
