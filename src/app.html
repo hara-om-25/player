@@ -774,6 +774,13 @@ html body.f-wave #dlgSet .sc1 > label.srow:first-of-type { margin-top: 14px; }
 #memBox .asrhd small { display: block; color: var(--dim); font-size: 13px; font-weight: 400; margin-top: 2px; white-space: normal; }
 #memList .mrow { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 14px; }
 #memList .mrow .sl { flex: 1; min-width: 0; }
+#memList2 { display: none; }
+html body.f-wave #memList2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin-top: 10px; align-items: start; }   /* v271 */
+#memList2 .mrow { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 14px; }
+#memList2 .mrow .sl { flex: 1; min-width: 0; }
+#memList2 .mrow small { display: block; color: var(--dim); font-size: 12px; white-space: normal; }
+#memList2 .mrow b { color: var(--accent); font-weight: 600; white-space: nowrap; }
+html body.f-wave #dlgSet .sc2 > .row { position: sticky; bottom: 0; background: var(--surface); padding-bottom: 2px; z-index: 1; }   /* v271: «Готово» не зникає з екрана */
 #memList .mrow small { display: block; color: var(--dim); font-size: 12px; white-space: normal; }
 #memList .mrow b { color: var(--accent); font-weight: 600; white-space: nowrap; }
 #memList .mrow button { flex: none; height: 40px; padding: 0 12px; font-size: 14px; background: var(--surf2); color: #ff8a80; border: 1px solid #ff8a80; }
@@ -1171,6 +1178,7 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
     <div class="snote" id="asrStore"></div>
     <div class="sl asrhd">Обрані слова<small id="favSum"></small></div>   <!-- v270 -->
     <div class="srow" id="favRow"><span class="sl"><small style="color:var(--dim)">Прибрати з «Обраних слів» усіх файлів. Нотатки міток лишаються.</small></span><button type="button" id="btnFavClear">Очистити обрані слова</button></div>
+    <div id="memList2"></div>
   </div>
   <div class="snote" id="setNote"></div>
   <div id="memBox"><div class="sl asrhd">Пам'ять планшета<small id="memSum">рахую…</small></div><div id="memList"></div></div>
@@ -4071,21 +4079,25 @@ async function showMem() {
         else { n += e.size; cnt++; if (hs.has(e.key)) { dupKeys.push([db, e.key]); dupN += e.size; } }   // є посилання — копія не потрібна
       }
       known += n + 0;
-      if (cnt) rows.push(`<div class="mrow"><span class="sl">${label}: копії файлів зі списку<small>${cnt} файл(ів) — щоб відкривались і без вікна Android</small></span><b>${gb(n)}</b></div>`);
+      if (cnt) rows.push(`<div class="mrow${db === 'markplayer' ? '' : ' mA'}"><span class="sl">${label}: копії файлів зі списку<small>${cnt} файл(ів) — щоб відкривались і без вікна Android</small></span><b>${gb(n)}</b></div>`);
     }
     let models = 0, appc = 0;
     for (const st of ['files', 'parts']) for (const [, s] of await mdbList(st).catch(() => [])) models += s;
     for (const k of await caches.keys()) { const s = await cacheSize(k); if (k === 'transformers-cache' || k === 'asr-parts') models += s; else appc += s; }
     known += extraN + models + appc;
     rows.unshift(`<div class="mrow"><span class="sl">Моделі розпізнавання<small>прибрати — у «Завантажених моделях»</small></span><b>${gb(models)}</b></div>`);
-    if (dupN) rows.push(`<div class="mrow"><span class="sl">Копії, без яких можна обійтись<small>файли відкриваються з планшета за посиланням (після перезапуску Android може раз попросити дозволу)</small></span><b>${gb(dupN)}</b><button data-m="dup">Прибрати</button></div>`);
-    if (extraN) rows.push(`<div class="mrow"><span class="sl">Зайві копії<small>файлів уже немає в жодному списку</small></span><b>${gb(extraN)}</b><button data-m="extra">Прибрати</button></div>`);
-    rows.push(`<div class="mrow"><span class="sl">Самі застосунки й обробка відео 🎯</span><b>${gb(appc)}</b></div>`);
+    if (dupN) rows.push(`<div class="mrow mA"><span class="sl">Копії, без яких можна обійтись<small>файли відкриваються з планшета за посиланням (після перезапуску Android може раз попросити дозволу)</small></span><b>${gb(dupN)}</b><button data-m="dup">Прибрати</button></div>`);
+    if (extraN) rows.push(`<div class="mrow mA"><span class="sl">Зайві копії<small>файлів уже немає в жодному списку</small></span><b>${gb(extraN)}</b><button data-m="extra">Прибрати</button></div>`);
+    rows.push(`<div class="mrow mB"><span class="sl">Самі застосунки й обробка відео 🎯</span><b>${gb(appc)}</b></div>`);
     const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
-    if (est && est.usage > known + 50 * 1048576) rows.push(`<div class="mrow"><span class="sl">Інше на цьому сайті<small>браузер рахує із запасом; сюди ж — інші застосунки з адреси hara-om-25.github.io</small></span><b>${gb(est.usage - known)}</b></div>`);
+    if (est && est.usage > known + 50 * 1048576) rows.push(`<div class="mrow mB"><span class="sl">Інше на цьому сайті<small>браузер рахує із запасом; сюди ж — інші застосунки з адреси hara-om-25.github.io</small></span><b>${gb(est.usage - known)}</b></div>`);
     $('memSum').textContent = est ? 'усього зайнято ' + gb(est.usage) + (est.quota ? ' з ' + gb(est.quota) : '') + '. Мітки й нотатки тут не зачіпаються' : '';
     box.innerHTML = rows.join('');
-    box.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    if (FEAT.wave) {   // v271: решта «Пам'яті» — у праву колонку під «Обрані слова», двома стовпчиками (малюнок користувача)
+      const m2 = $('memList2'); m2.innerHTML = '<div class="mcA"></div><div class="mcB"></div>';
+      box.querySelectorAll('.mA').forEach(e => m2.firstChild.append(e)); box.querySelectorAll('.mB').forEach(e => m2.lastChild.append(e));
+    }
+    (FEAT.wave ? $('dlgSet') : box).querySelectorAll('#memList button, #memList2 button').forEach(b => b.onclick = async () => {
       const list = b.dataset.m === 'dup' ? dupKeys : extraKeys, n = b.dataset.m === 'dup' ? dupN : extraN;
       const c = await pick('Прибрати копії', 'Звільниться ' + gb(n) + '. Самі файли на планшеті, мітки й нотатки лишаються.', ['Прибрати']);
       if (c !== 0) return;
@@ -7203,7 +7215,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v270';
+const APP_VER = 'v271';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
