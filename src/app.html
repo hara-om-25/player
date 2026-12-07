@@ -5588,57 +5588,17 @@ const AI = (() => {
       // перший кадр: що саме показав користувач
       const firstSeg = ft => {
         if (spec.poly) {
-          const P = spec.poly.map(([x, y]) => [x * dk, y * dk]);
-          const xs = P.map(p => p[0]), ys = P.map(p => p[1]), X0 = Math.min(...xs), Y0 = Math.min(...ys), X1 = Math.max(...xs), Y1 = Math.max(...ys), ex = Math.max(10, (X1 - X0) * 0.5), ey = Math.max(10, (Y1 - Y0) * 0.5);
-          const G = grab([X0 - ex, Y0 - ey, X1 + ex, Y1 + ey]); if (!G) return null;
-          const pc = new OffscreenCanvas(G.w, G.h), px = pc.getContext('2d', { willReadFrequently: true });
-          px.beginPath(); P.forEach(([x, y], i) => i ? px.lineTo(x - G.x0, y - G.y0) : px.moveTo(x - G.x0, y - G.y0)); px.closePath(); px.fill();
-          const al = px.getImageData(0, 0, G.w, G.h).data, ins = new Uint8Array(G.w * G.h); let area = 0;
-          for (let i = 0; i < ins.length; i++) if (al[i * 4 + 3] > 127) { ins[i] = 1; area++; }
+          // саме той контур, що обвів користувач (без «розпізнавання»): маска — заповнена фігура до 160 px
+          const P = spec.poly, xs = P.map(p => p[0]), ys = P.map(p => p[1]), X0 = Math.min(...xs), Y0 = Math.min(...ys), X1 = Math.max(...xs), Y1 = Math.max(...ys);
+          const bw = Math.max(2, X1 - X0), bh = Math.max(2, Y1 - Y0), q = Math.min(4, 160 / Math.max(bw, bh)), w = Math.max(4, Math.round(bw * q) + 4), h = Math.max(4, Math.round(bh * q) + 4);
+          const pc = new OffscreenCanvas(w, h), px = pc.getContext('2d', { willReadFrequently: true });
+          px.beginPath(); P.forEach(([x, y], i) => i ? px.lineTo((x - X0) * q + 2, (y - Y0) * q + 2) : px.moveTo((x - X0) * q + 2, (y - Y0) * q + 2)); px.closePath(); px.fill();
+          const al = px.getImageData(0, 0, w, h).data, m = new Uint8Array(w * h); let area = 0;
+          for (let i = 0; i < m.length; i++) { m[i] = al[i * 4 + 3]; if (m[i] > 127) area++; }
           if (area < 4) return null;
-          const bg = median(G, ins); let seed = -1, best = 0;
-          for (let i = 0; i < ins.length; i++) if (ins[i] && Math.abs(G.g[i] - bg) > best) { best = Math.abs(G.g[i] - bg); seed = i; }
-          let C = null;
-          if (best >= 12) {
-            let c = G.g[seed] - bg; const s = Math.sign(c);
-            // теплі частини в обведеному (людина за деревом — дві половинки), але без того, що перетинає лінію обведення:
-            // дорога / стежка тягнеться за коло, а людина — вся всередині. Поріг — за найконтрастнішим саме з того, що лишилось
-            const label = pass => {
-              const lab = new Int32Array(G.w * G.h), comps = [];
-              for (let i = 0; i < lab.length; i++) if (ins[i] && !lab[i] && pass(i)) {
-                const id = comps.length + 1, st = [i]; lab[i] = id; let n = 0, edge = false, sc = 0;
-                while (st.length) {
-                  const k = st.pop(), x = k % G.w, y = (k / G.w) | 0; n++; sc += s * (G.g[k] - bg);
-                  for (const j of [x > 0 ? k - 1 : -1, x < G.w - 1 ? k + 1 : -1, y > 0 ? k - G.w : -1, y < G.h - 1 ? k + G.w : -1]) {
-                    if (j < 0) { edge = true; continue; }      // дійшло до краю ділянки довкола обведеного — тягнеться далеко (дорога)
-                    if (!lab[j] && pass(j)) { lab[j] = id; st.push(j); }
-                  }
-                }
-                comps.push({ id, n, edge, sc });
-              }
-              return { lab, comps };
-            };
-            const low = label(j => s * (G.g[j] - bg) > Math.max(8, Math.abs(c) * 0.15));
-            const inner = new Set(low.comps.filter(q => !q.edge).map(q => q.id));
-            let c2 = 0; for (let j = 0; j < ins.length; j++) if (ins[j] && inner.has(low.lab[j])) c2 = Math.max(c2, s * (G.g[j] - bg));
-            let keep = [], L = null;
-            if (c2 >= 10) {
-              L = label(j => inner.has(low.lab[j]) && s * (G.g[j] - bg) > c2 * 0.5);
-              keep = L.comps.filter(q => q.n >= 3);
-              if (keep.length) { const big = Math.max(...keep.map(q => q.n)); keep = keep.filter(q => q.n >= big * 0.15); }
-            }
-            if (!keep.length) {                 // усе торкається лінії — одна найконтрастніша частина
-              L = label(j => ins[j] && s * (G.g[j] - (bg + c * 0.5)) > 0); L.comps.forEach(q => { q.edge = false; });
-              if (L.comps.length) keep = [L.comps.reduce((p, q) => q.sc / q.n > p.sc / p.n ? q : p)];
-            } else c = s * c2;
-            const lab = L && L.lab;
-            const ks = new Set(keep.map(q => q.id));
-            C = keep.length ? region(G, j => ks.has(lab[j])) : null;
-            if (C && C.n >= 4) { pol = s; con = Math.abs(c); refN = C.n; }
-            else C = null;
-          }
-          if (!C) { let x0 = G.w, y0 = G.h, x1 = -1, y1 = -1; for (let i = 0; i < ins.length; i++) if (ins[i]) { const x = i % G.w, y = (i / G.w) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } C = { m: ins, n: area, bb: [x0, y0, x1 + 1, y1 + 1] }; }
-          return toMask(G, C, ft);
+          const box = [X0, Y0, X1, Y1], rg = [X0 - 2 / q, Y0 - 2 / q, X0 + w / q - 2 / q, Y0 + h / q - 2 / q];
+          pol = 0;
+          return { box, M: { t: +ft.toFixed(4), bm: box.map(v => Math.round(v)), rg: rg.map(v => Math.round(v)), w, h, m } };
         }
         const tx = spec.pt[0] * dk, ty = spec.pt[1] * dk, R0 = Math.max(12, 0.06 * mn), rs = Math.max(4, 0.015 * mn);
         const G = grab([tx - R0 * 1.5, ty - R0 * 1.5, tx + R0 * 1.5, ty + R0 * 1.5]); if (!G) return null;
@@ -5700,15 +5660,18 @@ const AI = (() => {
           const w = b[2] - b[0], h = b[3] - b[1], pd = Math.max(w, h, 0.04 * Math.min(W, H)), bx = [b[0] - pd, b[1] - pd, b[2] + pd, b[3] + pd].map(v => v * S);
           const pts = corners(prevP[0], 40, 3, bx[0], bx[1], bx[2], bx[3]), nx = pts.length >= 3 ? lk(prevP, P, pts, 6) : [], dxs = [], dys = [];
           nx.forEach((q, i) => { if (q) { dxs.push(q[0] - pts[i][0]); dys.push(q[1] - pts[i][1]); } });
-          let mx = 0, my = 0;
-          if (dxs.length >= 3) { mx = med(dxs) / S; my = med(dys) / S; }
+          let mx = 0, my = 0, sc = 1;
+          const ap = [], cp = []; nx.forEach((q, i) => { if (q) { ap.push(pts[i]); cp.push(q); } });
+          const LM = ap.length >= 6 ? similarity(ap, cp) : null;      // зсув + наближення дрона (масштаб) за точками довкола
+          if (LM) { const cx = (b[0] + b[2]) / 2 * S, cy = (b[1] + b[3]) / 2 * S; mx = (LM.a * cx - LM.b * cy + LM.tx - cx) / S; my = (LM.b * cx + LM.a * cy + LM.ty - cy) / S; sc = Math.max(0.93, Math.min(1.07, Math.hypot(LM.a, LM.b))); }
+          else if (dxs.length >= 3) { mx = med(dxs) / S; my = med(dys) / S; }
           else {                             // поруч не за що зачепитись — за рухом усього кадру
             const p0 = corners(prevP[0], 200, 12), p1 = lk(prevP, P, p0), a = [], c = [];
             p1.forEach((q, i) => { if (q) { a.push(p0[i]); c.push(q); } });
             const M = similarity(a, c);
             if (M) { const cx = (b[0] + b[2]) / 2 * S, cy = (b[1] + b[3]) / 2 * S; mx = (M.a * cx - M.b * cy + M.tx - cx) / S; my = (M.b * cx + M.a * cy + M.ty - cy) / S; }
           }
-          b = [b[0] + mx, b[1] + my, b[2] + mx, b[3] + my];
+          { const cx = (b[0] + b[2]) / 2 + mx, cy = (b[1] + b[3]) / 2 + my, hw = (b[2] - b[0]) / 2 * sc, hh = (b[3] - b[1]) / 2 * sc; b = [cx - hw, cy - hh, cx + hw, cy + hh]; }
           if (pol) {
             const r = reSeg(ft);
             if (r) {
@@ -5894,7 +5857,7 @@ const AI = (() => {
   let picking = false, lasso = null;
   const lc = document.createElement('canvas'); lc.id = 'aiLasso'; box.appendChild(lc);
   const lctx = lc.getContext('2d');
-  const setPick = on => { const was = picking; picking = on; lasso = null; document.body.classList.toggle('aipick', on); lctx.clearRect(0, 0, lc.width, lc.height); if (on || was) say(on ? 'Торкніться людини або обведіть її пальцем' : ''); };
+  const setPick = on => { const was = picking; picking = on; lasso = null; document.body.classList.toggle('aipick', on); lctx.clearRect(0, 0, lc.width, lc.height); if (on || was) say(on ? 'Обведіть людину пальцем' : ''); };
   const drawLasso = () => {
     const r = box.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1);
     if (lc.width !== Math.round(r.width * d) || lc.height !== Math.round(r.height * d)) { lc.width = Math.round(r.width * d); lc.height = Math.round(r.height * d); }
@@ -5916,9 +5879,7 @@ const AI = (() => {
       const P = L.map(([x, y]) => toFrame(x, y)).map(([x, y]) => [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))]);
       R.markAt({ poly: P }, say);
     } else {
-      const [fx, fy] = toFrame(L[0][0], L[0][1]);
-      if (fx < 0 || fy < 0 || fx > W || fy > H) return toast('Повз кадр');
-      R.markAt({ pt: [fx, fy] }, say);
+      setPick(true); toast('Обведіть людину пальцем', 2500);     // дотиком — ненадійно на тепловізорі: потрібен контур
     }
   };
   box.addEventListener('pointerup', lup, true); box.addEventListener('pointercancel', lup, true);
@@ -5982,7 +5943,7 @@ const AI = (() => {
     if (!hasTrack() || !audio.videoWidth) return toast('Спочатку відкрийте відео');
     if (!audio.paused) audio.pause();
     dlg.close(); setPick(true);
-    toast('Торкніться людини або обведіть її пальцем', 3000);
+    toast('Обведіть людину пальцем', 3000);
   };
   $('btnAI').addEventListener('click', () => setPick(false));
   $('aiBoxes').onchange = () => { opt.boxes = $('aiBoxes').checked; saveOpt(); ver++; };
@@ -7535,7 +7496,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v277';
+const APP_VER = 'v278';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
