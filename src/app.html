@@ -5589,7 +5589,7 @@ const AI = (() => {
       const firstSeg = ft => {
         if (spec.poly) {
           const P = spec.poly.map(([x, y]) => [x * dk, y * dk]);
-          const xs = P.map(p => p[0]), ys = P.map(p => p[1]), X0 = Math.min(...xs), Y0 = Math.min(...ys), X1 = Math.max(...xs), Y1 = Math.max(...ys), ex = Math.max(6, (X1 - X0) * 0.3), ey = Math.max(6, (Y1 - Y0) * 0.3);
+          const xs = P.map(p => p[0]), ys = P.map(p => p[1]), X0 = Math.min(...xs), Y0 = Math.min(...ys), X1 = Math.max(...xs), Y1 = Math.max(...ys), ex = Math.max(10, (X1 - X0) * 0.5), ey = Math.max(10, (Y1 - Y0) * 0.5);
           const G = grab([X0 - ex, Y0 - ey, X1 + ex, Y1 + ey]); if (!G) return null;
           const pc = new OffscreenCanvas(G.w, G.h), px = pc.getContext('2d', { willReadFrequently: true });
           px.beginPath(); P.forEach(([x, y], i) => i ? px.lineTo(x - G.x0, y - G.y0) : px.moveTo(x - G.x0, y - G.y0)); px.closePath(); px.fill();
@@ -5600,8 +5600,40 @@ const AI = (() => {
           for (let i = 0; i < ins.length; i++) if (ins[i] && Math.abs(G.g[i] - bg) > best) { best = Math.abs(G.g[i] - bg); seed = i; }
           let C = null;
           if (best >= 12) {
-            const c = G.g[seed] - bg, s = Math.sign(c);
-            C = region(G, j => ins[j] && s * (G.g[j] - (bg + c * 0.5)) > 0);    // усі теплі частини в обведеному (людина за деревом — дві половинки)
+            let c = G.g[seed] - bg; const s = Math.sign(c);
+            // теплі частини в обведеному (людина за деревом — дві половинки), але без того, що перетинає лінію обведення:
+            // дорога / стежка тягнеться за коло, а людина — вся всередині. Поріг — за найконтрастнішим саме з того, що лишилось
+            const label = pass => {
+              const lab = new Int32Array(G.w * G.h), comps = [];
+              for (let i = 0; i < lab.length; i++) if (ins[i] && !lab[i] && pass(i)) {
+                const id = comps.length + 1, st = [i]; lab[i] = id; let n = 0, edge = false, sc = 0;
+                while (st.length) {
+                  const k = st.pop(), x = k % G.w, y = (k / G.w) | 0; n++; sc += s * (G.g[k] - bg);
+                  for (const j of [x > 0 ? k - 1 : -1, x < G.w - 1 ? k + 1 : -1, y > 0 ? k - G.w : -1, y < G.h - 1 ? k + G.w : -1]) {
+                    if (j < 0) { edge = true; continue; }      // дійшло до краю ділянки довкола обведеного — тягнеться далеко (дорога)
+                    if (!lab[j] && pass(j)) { lab[j] = id; st.push(j); }
+                  }
+                }
+                comps.push({ id, n, edge, sc });
+              }
+              return { lab, comps };
+            };
+            const low = label(j => s * (G.g[j] - bg) > Math.max(8, Math.abs(c) * 0.15));
+            const inner = new Set(low.comps.filter(q => !q.edge).map(q => q.id));
+            let c2 = 0; for (let j = 0; j < ins.length; j++) if (ins[j] && inner.has(low.lab[j])) c2 = Math.max(c2, s * (G.g[j] - bg));
+            let keep = [], L = null;
+            if (c2 >= 10) {
+              L = label(j => inner.has(low.lab[j]) && s * (G.g[j] - bg) > c2 * 0.5);
+              keep = L.comps.filter(q => q.n >= 3);
+              if (keep.length) { const big = Math.max(...keep.map(q => q.n)); keep = keep.filter(q => q.n >= big * 0.15); }
+            }
+            if (!keep.length) {                 // усе торкається лінії — одна найконтрастніша частина
+              L = label(j => ins[j] && s * (G.g[j] - (bg + c * 0.5)) > 0); L.comps.forEach(q => { q.edge = false; });
+              if (L.comps.length) keep = [L.comps.reduce((p, q) => q.sc / q.n > p.sc / p.n ? q : p)];
+            } else c = s * c2;
+            const lab = L && L.lab;
+            const ks = new Set(keep.map(q => q.id));
+            C = keep.length ? region(G, j => ks.has(lab[j])) : null;
             if (C && C.n >= 4) { pol = s; con = Math.abs(c); refN = C.n; }
             else C = null;
           }
@@ -7488,7 +7520,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v275';
+const APP_VER = 'v276';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
