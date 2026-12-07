@@ -1200,15 +1200,16 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
 <dialog id="dlgAI">
   <h3>Виділення</h3>
   <p id="aiInfo"></p>
-  <div class="row" style="justify-content:flex-start;margin-top:4px;flex-wrap:wrap"><button class="accent" id="aiMark">✋ Обвести людину</button></div>
+  <div class="row" style="justify-content:flex-start;margin-top:4px;flex-wrap:wrap"><button class="accent" id="aiMark">✋ Обвести людину</button><button class="accent" id="aiStabRun">Стабілізувати шматок</button></div>
   <div class="aicols" id="aiCols"><span>Колір виділення:</span></div>
   <div class="aiprog" id="aiProg"></div>
   <div id="aiOpts">
     <label class="srow"><input type="checkbox" id="aiBoxes"><span>Силуети</span></label>
     <label class="srow"><input type="checkbox" id="aiLabels"><span>Підписи</span></label>
+    <label class="srow" id="aiStabRow"><input type="checkbox" id="aiStab"><span>Стабілізація</span></label>
     <div class="ailist" id="aiList"></div>
   </div>
-  <div class="row"><button id="aiDel">Прибрати все виділене</button><button class="accent" id="aiOk">Готово</button></div>
+  <div class="row"><button id="aiDel">Прибрати все</button><button class="accent" id="aiOk">Готово</button></div>
 </dialog>
 
 <div class="plpop" id="plPop"></div>
@@ -5527,6 +5528,50 @@ const AI = (() => {
     } catch (err) { console.error(err); toast('Виділення не вдалося: ' + (err && err.message || err), 3500); }
     finally { busyAI = false; say(''); }
   };
+  // ── стабілізація шматка (без жодного розпізнавання): рух усього кадру між сусідніми кадрами → згладжена поправка ──
+  R.stabilize = async (say) => {
+    if (busyAI || busy) return toast('Зачекайте…');
+    const t = tracks[cur]; if (!t || !audio.videoWidth) return toast('Спочатку відкрийте відео');
+    const vt = await VTrack.get(t.key, t.file);
+    if (!vt || !window.VideoDecoder) return toast('Стабілізація вміє лише MP4 / MOV з H.264, HEVC, VP9 чи AV1', 3000);
+    const dcfg = { codec: vt.codec }; if (vt.description) dcfg.description = vt.description;
+    try { if (!(await VideoDecoder.isConfigSupported(dcfg)).supported) return toast('Цей кодек пристрій не розпаковує', 2500); } catch { return toast('Цей кодек пристрій не розпаковує', 2500); }
+    busyAI = true; const T0s = performance.now();
+    const start = T0(), end = T1(), len = Math.max(0.1, end - start);
+    try {
+      const W = audio.videoWidth, H = audio.videoHeight, S = 640 / W, sw = 640, sh = Math.max(16, Math.round(H * S));
+      const small = new OffscreenCanvas(sw, sh), sx = small.getContext('2d', { willReadFrequently: true });
+      const dus = [...vt.du.slice(0, 200)].sort((a, b) => a - b), fps = Math.min(120, Math.max(5, vt.ts / (dus[dus.length >> 1] || vt.ts / 30)));
+      const step = fps > 40 ? 2 : 1, frames = [];
+      let prevP = null, cumX = 0, cumY = 0, cumA = 0, idx = 0;
+      await forEachFrame(t, vt, dcfg, start, end, async (f, ft) => {
+        if (idx++ % step) return;
+        drawRot(sx, f, sw, sh, vt.rot);
+        const P = pyr(toGray(sx.getImageData(0, 0, sw, sh), sw, sh), sw, sh);
+        if (prevP) {
+          const p0 = corners(prevP[0], 200, 12), p1 = lk(prevP, P, p0), a = [], b = [];
+          p1.forEach((q, i) => { if (q) { a.push(p0[i]); b.push(q); } });
+          const M = similarity(a, b);
+          if (M) { cumX += M.tx / S; cumY += M.ty / S; cumA += Math.atan2(M.b, M.a); }
+        }
+        prevP = P;
+        frames.push([+ft.toFixed(4), cumX, cumY, cumA]);
+        const el = (performance.now() - T0s) / 1000, done = (ft - start) / len;
+        say('Стабілізація… ' + Math.round(done * 100) + '% · ' + Math.round(el) + ' с' + (done > 0.05 ? ' · лишилось ~' + Math.max(0, Math.round(el / done - el)) + ' с' : ''));
+      });
+      const n = frames.length; if (n < 2) throw new Error('немає кадрів');
+      const Rr = Math.max(2, Math.round(0.25 * fps / step)), LIM = 0.06;
+      const corr = frames.map((_, i) => { const s = [0, 0, 0]; let c = 0; for (let k = i - Rr; k <= i + Rr; k++) { const q = frames[Math.max(0, Math.min(n - 1, k))]; s[0] += q[1]; s[1] += q[2]; s[2] += q[3]; c++; } return [s[0] / c - frames[i][1], s[1] / c - frames[i][2], s[2] / c - frames[i][3]]; });
+      if (!res || res.key !== rk(t)) res = { key: rk(t), start, end, W, H, zoom: 1, backend: '', sec: 0, st: [], objs: [], auto: false };
+      res.st = frames.map((q, i) => [q[0], Math.max(-LIM * W, Math.min(LIM * W, corr[i][0])), Math.max(-LIM * H, Math.min(LIM * H, corr[i][1])), Math.max(-0.05, Math.min(0.05, corr[i][2]))].map((v, k) => k ? +v.toFixed(k === 3 ? 5 : 1) : v));
+      res.zoom = 1 + 2 * LIM + 0.01;
+      resKey = rk(t); ver++;
+      if (!opt.stab) { opt.stab = true; saveOpt(); }
+      await idb.put('ai:' + rk(t), res).catch(() => {});
+      toast('Стабілізовано за ' + Math.round((performance.now() - T0s) / 1000) + ' с', 2500);
+    } catch (err) { console.error(err); toast('Стабілізація не вдалася: ' + (err && err.message || err), 3000); }
+    finally { busyAI = false; say(''); }
+  };
   // послідовне розпакування кадрів [start, end] (кадри після cb закриваються)
   async function forEachFrame(t, vt, dcfg, start, end, cb) {
     const q = []; let fail = null;
@@ -5556,7 +5601,7 @@ const AI = (() => {
     const t = tracks[cur]; if (!t) { res = null; resKey = null; return; }
     const k = rk(t); if (resKey === k) return;
     resKey = k; res = null; ver++;
-    try { const r = await idb.get('ai:' + k); if (r) { r.objs = (r.objs || []).filter(o => o.man); r.st = []; r.auto = false; }      // старі результати автоматичного розпізнавання — геть (v279)
+    try { const r = await idb.get('ai:' + k); if (r) { r.objs = (r.objs || []).filter(o => o.man); r.st = r.st || []; r.auto = false; }      // старі результати автоматичного розпізнавання — геть (v279)
       if (resKey === k) { res = r || null; ver++; } } catch {}
   }
   R.ensure = ensure;
@@ -5569,7 +5614,7 @@ const AI = (() => {
     return A.slice(1).map((v, i) => v + (B[i + 1] - v) * k);
   };
   // force — для «Зберегти» (там свій вибір), інакше — як увімкнено у вікні 🎯
-  R.stabAt = () => null;     // стабілізацію прибрано разом з автоматичною обробкою (рішення користувача, v279)     // [dx, dy, da] у пікселях кадру
+  R.stabAt = (t, force) => (R.has() && res.st && res.st.length && (force || opt.stab)) ? lerpAt(res.st, t) : null;     // [dx, dy, da] у пікселях кадру
   R.boxesAt = (t, force) => (R.has() && (force || opt.boxes || opt.labels)) ? res.objs.map(o => { const b = lerpAt(o.b, t); return b && { id: o.id, label: o.label, b }; }).filter(Boolean) : [];
   R.recolor = (id, col) => { const o = res && res.objs.find(x => x.id === id); if (o) { o.col = col; idb.put('ai:' + res.key, res).catch(() => {}); ver++; } };
   R.zoom = () => res ? res.zoom : 1;
@@ -5636,11 +5681,29 @@ const AI = (() => {
         c.save(); c.globalAlpha = FILL; c.fillStyle = obj.col || RED; c.fillRect(x1, y1, x2 - x1, y2 - y1); c.globalAlpha = 1; c.strokeStyle = obj.col || RED; c.lineWidth = lw; c.strokeRect(x1, y1, x2 - x1, y2 - y1); c.restore();
       }
       if (!lab) continue;
+      // підпис — на відстані від виділеного (зсув obj.lo у пікселях кадру від центру рамки, пересувається пальцем), до виділеного — стрілка
       c.font = `700 ${fs}px sans-serif`; c.textBaseline = 'top';
-      const lb = (o.id + ' ' + (o.label || '')).trim(), tw = c.measureText(lb).width, ty = y1 > fs + 6 ? y1 - fs - 6 : y2 + 2;
-      c.fillStyle = 'rgba(0,0,0,.75)'; c.fillRect(x1, ty, tw + 8, fs + 5); c.fillStyle = '#fff'; c.fillText(lb, x1 + 4, ty + 3);
+      const lb = (o.id + ' ' + (o.label || '')).trim(), lwd = c.measureText(lb).width + 8, lht = fs + 5;
+      const lo = obj.lo || defLo(o.b), cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+      const lcx = cx + lo[0] * k, lcy = cy + lo[1] * k, lx = lcx - lwd / 2, ly = lcy - lht / 2;
+      const dx = cx - lcx, dy = cy - lcy, fr = (hw, hh) => Math.min(hw / (Math.abs(dx) || 1e-9), hh / (Math.abs(dy) || 1e-9));
+      const sL = fr(lwd / 2 + 2, lht / 2 + 2), sB = fr((x2 - x1) / 2 + lw * 2, (y2 - y1) / 2 + lw * 2);
+      if (sL + sB < 0.97) {
+        const ax = lcx + dx * sL, ay = lcy + dy * sL, bx = cx - dx * sB, by = cy - dy * sB, ang = Math.atan2(by - ay, bx - ax), ah = Math.max(8, fs * 0.75);
+        const path = () => { c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx - Math.cos(ang) * ah * 0.6, by - Math.sin(ang) * ah * 0.6); };
+        const head = () => { c.beginPath(); c.moveTo(bx, by); c.lineTo(bx - Math.cos(ang - 0.45) * ah, by - Math.sin(ang - 0.45) * ah); c.lineTo(bx - Math.cos(ang + 0.45) * ah, by - Math.sin(ang + 0.45) * ah); c.closePath(); };
+        c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+        c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = lw + 3; path(); c.stroke(); head(); c.stroke();
+        c.strokeStyle = c.fillStyle = obj.col || RED; c.lineWidth = lw; path(); c.stroke(); head(); c.fill();
+        c.restore();
+      }
+      c.fillStyle = 'rgba(0,0,0,.75)'; c.fillRect(lx, ly, lwd, lht); c.fillStyle = '#fff'; c.fillText(lb, lx + 4, ly + 3);
+      if (c === ctx) hits.push({ id: o.id, x: lx, y: ly, w: lwd, h: lht });
     }
   };
+  // підпис за замовчуванням — вгорі праворуч від виділеного
+  const defLo = b => [(b[2] - b[0]) / 2 + 0.05 * res.W, -((b[3] - b[1]) / 2 + 0.08 * res.H)];
+  let hits = [];
   // дотик по рамці (на паузі) — вікно цього об'єкта
   R.objs = () => R.has() ? res.objs : [];
   R.rename = (id, label) => { const o = res && res.objs.find(x => x.id === id); if (o) { o.label = label; o.renamed = true; idb.put('ai:' + res.key, res).catch(() => {}); ver++; } };
@@ -5675,7 +5738,7 @@ const AI = (() => {
     if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; }
     const key = on && (opt.boxes || opt.labels) ? t.toFixed(3) + (opt.boxes ? 's' : '') + (opt.labels ? 'l' : '') + '|' + ver + '|' + cw + 'x' + ch + fitMode : 'none';
     if (key === lastKey) return; lastKey = key;
-    ctx.clearRect(0, 0, cw, ch);
+    ctx.clearRect(0, 0, cw, ch); hits = [];
     if (key !== 'none') R.drawBoxes(ctx, t, { x: F.x * d, y: F.y * d, w: F.w * d, h: F.h * d });
   })();
   // дотик по рамці → вікно 🎯 з цим об'єктом (true — дотик забрано)
@@ -5717,6 +5780,36 @@ const AI = (() => {
     }
   };
   box.addEventListener('pointerup', lup, true); box.addEventListener('pointercancel', lup, true);
+  // перетягування підпису пальцем
+  let ldrag = null;
+  const toCv = (x, y) => {
+    const r = box.getBoundingClientRect(), d = cv.width / Math.max(1, r.width);
+    let p = new DOMPoint(x - r.left - r.width / 2, y - r.top - r.height / 2);
+    try { const m = getComputedStyle(cv).transform; if (m && m !== 'none') p = new DOMMatrix(m).inverse().transformPoint(p); } catch {}
+    return [(p.x + r.width / 2) * d, (p.y + r.height / 2) * d, d];
+  };
+  box.addEventListener('pointerdown', e => {
+    if (picking || !hits.length || !R.has()) return;
+    const [x, y, d] = toCv(e.clientX, e.clientY), pad = 10 * d;
+    const h = hits.slice().reverse().find(q => x >= q.x - pad && x <= q.x + q.w + pad && y >= q.y - pad && y <= q.y + q.h + pad);
+    if (!h) return;
+    const o = res.objs.find(q => q.id === h.id); if (!o) return;
+    stop(e); try { box.setPointerCapture(e.pointerId); } catch {}
+    const t = Rev.active ? Rev.time() : audio.currentTime, b = lerpAt(o.b, t);
+    ldrag = { o, x: e.clientX, y: e.clientY, lo: (o.lo || (b ? defLo(b) : [0, -40])).slice(), k: res.W / frameCss().w, moved: false };
+  }, true);
+  box.addEventListener('pointermove', e => {
+    if (!ldrag) return; stop(e);
+    const dx = e.clientX - ldrag.x, dy = e.clientY - ldrag.y; if (Math.abs(dx) + Math.abs(dy) > 3) ldrag.moved = true;
+    ldrag.o.lo = [ldrag.lo[0] + dx * ldrag.k, ldrag.lo[1] + dy * ldrag.k]; ver++;
+  }, true);
+  const ldUp = e => {
+    if (!ldrag) return; stop(e);
+    const D = ldrag; ldrag = null;
+    if (D.moved) idb.put('ai:' + res.key, res).catch(() => {});
+    else { if (!audio.paused) audio.pause(); openDlg(D.o.id); }     // просто дотик по підпису — вікно з цим виділенням
+  };
+  box.addEventListener('pointerup', ldUp, true); box.addEventListener('pointercancel', ldUp, true);
   R.tap = (x, y) => {
     if ($('dlgAI').open || picking) return picking;
     const [fx, fy, k] = toFrame(x, y), tol = 14 * k;
@@ -5739,15 +5832,16 @@ const AI = (() => {
   function renderDlg(focus) {
     const t = tracks[cur], st = T0(), en = T1();
     $('aiInfo').textContent = t ? 'Шматок: ' + fmtS(st) + ' – ' + fmtS(en) + ' (' + Math.round(en - st) + ' с). Поставте відео на паузу там, де людину видно, натисніть «Обвести людину» й обведіть її пальцем — виділення піде вперед і назад до країв шматка.' : 'Спочатку відкрийте відео';
-    $('aiBoxes').checked = opt.boxes; $('aiLabels').checked = opt.labels;
+    $('aiBoxes').checked = opt.boxes; $('aiLabels').checked = opt.labels; $('aiStab').checked = opt.stab;
     const has = R.has();
     $('aiOpts').hidden = !has; $('aiDel').hidden = !has;
-    $('aiMark').disabled = busyAI || !t;
+    $('aiMark').disabled = busyAI || !t; $('aiStabRun').disabled = busyAI || !t;
+    $('aiStabRow').hidden = !(has && res.st && res.st.length);
+    $('aiStabRun').textContent = has && res.st && res.st.length ? 'Стабілізувати заново' : 'Стабілізувати шматок';
     const cols = $('aiCols'); cols.querySelectorAll('b').forEach(x => x.remove());
     for (const c of COLS) { const s = document.createElement('b'); s.style.background = c; s.className = c === opt.col ? 'on' : ''; s.onclick = () => { opt.col = c; saveOpt(); renderDlg(); }; cols.appendChild(s); }
-    if (has && !busyAI) $('aiProg').textContent = 'Виділено: ' + res.objs.length + '. Колір — дотик по номеру.';
+    if (has && !busyAI) $('aiProg').textContent = 'Виділено: ' + res.objs.length + '. Колір — дотик по номеру. Підпис на відео можна перетягнути пальцем.';
     const list = $('aiList'); list.innerHTML = '';
-    if (has && !res.objs.length) list.innerHTML = '<div class="ainone">Об’єктів не знайдено</div>';
     if (has) for (const o of res.objs) {
       const row = document.createElement('div'); row.className = 'airow' + (o.id === focus ? ' sel' : '');
       const n = document.createElement('span'); n.className = 'ain'; n.textContent = o.id; n.style.background = o.col || RED; n.style.color = (o.col || RED) === '#ff2a2a' ? '#fff' : '#111'; n.title = 'Змінити колір';
@@ -5764,6 +5858,13 @@ const AI = (() => {
   }
   function openDlg(focus) { renderDlg(focus); if (!dlg.open) dlg.showModal(); }
   $('btnAI').onclick = async () => { await ensure(); openDlg(); };
+  $('aiStabRun').onclick = async () => {
+    if (!audio.paused) audio.pause();
+    $('aiStabRun').disabled = true;
+    const p = R.stabilize(say); renderDlg();
+    await p; renderDlg();
+  };
+  $('aiStab').onchange = () => { opt.stab = $('aiStab').checked; saveOpt(); ver++; };
   $('aiMark').onclick = () => {
     if (!hasTrack() || !audio.videoWidth) return toast('Спочатку відкрийте відео');
     if (!audio.paused) audio.pause();
@@ -7021,6 +7122,7 @@ async function exportVideo(clip, dir) {
   const items = [];
   if (FEAT.draw && Draw.has()) items.push(['draw', 'Малюнки', true]);
   if (AI.has() && AI.objs().length) { items.push(['boxes', 'Силуети', AI.opt.boxes]); items.push(['labels', 'Підписи', AI.opt.labels]); }
+  if (AI.has() && AI.stabAt(T0(), true)) items.push(['stab', 'Стабілізація', AI.opt.stab]);
   if (items.length) {
     overlay = await pickOverlay(items);
     if (!overlay) return;
@@ -7319,7 +7421,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v279';
+const APP_VER = 'v280';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
