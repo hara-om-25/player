@@ -703,6 +703,11 @@ body.f-ai #btnAI { display: inline-block; }
 #dlgAI .ain { flex: none; min-width: 28px; height: 28px; border-radius: 6px; color: #111; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 #dlgAI .airow input { flex: 1; min-width: 0; font-size: 15px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--surf3); background: var(--surface); color: var(--text); user-select: text; }
 #dlgAI .airow button { flex: none; padding: 6px 10px; font-size: 17px; }
+#dlgAI .aicols { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--dim); flex-wrap: wrap; }
+#dlgAI .aicols b { width: 30px; height: 30px; border-radius: 50%; cursor: pointer; border: 3px solid transparent; }
+#dlgAI .aicols b.on { border-color: #fff; }
+#dlgAI .ain { cursor: pointer; }
+body.aipick #vidbox { cursor: crosshair; outline: 3px dashed var(--accent); outline-offset: -3px; }
 #dlgAI .ainone { color: var(--dim); font-size: 13px; padding: 6px; }
 /* v197: вікно вибору — посередині екрана; текст ліворуч, кнопки праворуч в одну лінію по вертикалі */
 #dlgPick { position: fixed; inset: 0; margin: auto; height: fit-content; }
@@ -1194,7 +1199,8 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
 <dialog id="dlgAI">
   <h3>Обробка відео</h3>
   <p id="aiInfo"></p>
-  <div class="row" style="justify-content:flex-start;margin-top:4px"><button class="accent" id="aiRun">Обробити шматок</button></div>
+  <div class="row" style="justify-content:flex-start;margin-top:4px;flex-wrap:wrap"><button class="accent" id="aiRun">Обробити шматок</button><button class="accent" id="aiMark">✋ Виділити дотиком</button></div>
+  <div class="aicols" id="aiCols"><span>Колір виділення:</span></div>
   <div class="aiprog" id="aiProg"></div>
   <div id="aiOpts">
     <label class="srow"><input type="checkbox" id="aiBoxes"><span>Силуети з підписами</span></label>
@@ -5388,13 +5394,14 @@ const AI = (() => {
   }
   const mc = new OffscreenCanvas(16, 16), mcx = mc.getContext('2d', { willReadFrequently: true });
   // маска об'єкта з рамкою b (пікселі кадру); src — кадр, sk — масштаб кадр→src
-  function maskOf(src, sk, b, W, H, t) {
+  function maskOf(src, sk, b, W, H, t, kp) {
     const w = b[2] - b[0], h = b[3] - b[1], p = 0.3;
     const rg = [Math.max(0, b[0] - w * p), Math.max(0, b[1] - h * p), Math.min(W, b[2] + w * p), Math.min(H, b[3] + h * p)];
     const cw = (rg[2] - rg[0]) * sk, ch = (rg[3] - rg[1]) * sk; if (cw < 4 || ch < 4) return null;
     const k = Math.min(4, 256 / Math.max(cw, ch)); mc.width = Math.max(8, Math.round(cw * k)); mc.height = Math.max(8, Math.round(ch * k));
     mcx.drawImage(src, rg[0] * sk, rg[1] * sk, cw, ch, 0, 0, mc.width, mc.height);
-    const r = seg.segment(mc, { keypoint: { x: ((b[0] + b[2]) / 2 - rg[0]) / (rg[2] - rg[0]), y: ((b[1] + b[3]) / 2 - rg[1]) / (rg[3] - rg[1]) } });
+    const px = kp ? kp[0] : (b[0] + b[2]) / 2, py = kp ? kp[1] : (b[1] + b[3]) / 2;
+    const r = seg.segment(mc, { keypoint: { x: (px - rg[0]) / (rg[2] - rg[0]), y: (py - rg[1]) / (rg[3] - rg[1]) } });
     try {
       const m = r.confidenceMasks[0], a = m.getAsFloat32Array(), mw = m.width, mh = m.height;
       const q = Math.min(1, 48 / Math.max(mw, mh)), qw = Math.max(2, Math.round(mw * q)), qh = Math.max(2, Math.round(mh * q)), out = new Uint8Array(qw * qh);
@@ -5504,16 +5511,100 @@ const AI = (() => {
         say('Обробка… ' + Math.round(done * 100) + '% · ' + Math.round(el) + ' с' + (done > 0.05 ? ' · лишилось ~' + Math.max(0, Math.round(el / done - el)) + ' с' : '') + ' · ' + backend);
       };
       await forEachFrame(t, vt, dcfg, start, end, onFrame);
+      const man = res && res.key === rk(t) ? res.objs.filter(o => o.man) : [];
       // згладжування траєкторії (±0,25 с) і поправка
       const n = frames.length, Rr = Math.max(2, Math.round(0.25 * fps / step)), LIM = 0.06;
       const corr = frames.map((_, i) => { const s = [0, 0, 0]; let c = 0; for (let k = i - Rr; k <= i + Rr; k++) { const q = frames[Math.max(0, Math.min(n - 1, k))]; s[0] += q[1]; s[1] += q[2]; s[2] += q[3]; c++; } return [s[0] / c - frames[i][1], s[1] / c - frames[i][2], s[2] / c - frames[i][3]]; });
       res = { key: rk(t), start, end, W, H, zoom: 1 + 2 * LIM + 0.01, backend: backend + (segDel ? ' + ' + segDel : ''), sec: Math.round((performance.now() - T0s) / 1000),
         st: frames.map((q, i) => [q[0], Math.max(-LIM * W, Math.min(LIM * W, corr[i][0])), Math.max(-LIM * H, Math.min(LIM * H, corr[i][1])), Math.max(-0.05, Math.min(0.05, corr[i][2]))].map((v, k) => k ? +v.toFixed(k === 3 ? 5 : 1) : v)),
         objs: trk.filter(o => o.b.length > 3) };
+      let nid2 = res.objs.length; for (const o of man) { o.id = ++nid2; res.objs.push(o); }   // виділене дотиком лишається
       resKey = rk(t); ver++;
       await idb.put('ai:' + rk(t), res).catch(() => {});
       toast('Готово за ' + res.sec + ' с: об’єктів ' + res.objs.length, 2500);
     } catch (err) { console.error(err); toast('Обробка не вдалася: ' + (err && err.message || err), 3000); }
+    finally { busyAI = false; say(''); }
+  };
+  // ── виділення дотиком: користувач сам показує, кого виділити (точка fx, fy у пікселях кадру) ──
+  // силует — Magic Touch за цією точкою, далі він веде його до кінця шматка (LK; не вийшло — за рухом усього кадру)
+  R.markAt = async (fx, fy, say) => {
+    if (busyAI || busy) return toast('Зачекайте…');
+    const t = tracks[cur]; if (!t || !audio.videoWidth) return toast('Спочатку відкрийте відео');
+    const vt = await VTrack.get(t.key, t.file);
+    if (!vt || !window.VideoDecoder) return toast('Виділення вміє лише MP4 / MOV з H.264, HEVC, VP9 чи AV1', 3000);
+    const dcfg = { codec: vt.codec }; if (vt.description) dcfg.description = vt.description;
+    try { if (!(await VideoDecoder.isConfigSupported(dcfg)).supported) return toast('Цей кодек пристрій не розпаковує', 2500); } catch { return toast('Цей кодек пристрій не розпаковує', 2500); }
+    busyAI = true; const T0s = performance.now();
+    const t0 = audio.currentTime, start = Math.max(T0(), t0 - 0.06), end = T1(), len = Math.max(0.1, end - start);
+    try {
+      await loadSeg(say);
+      if (!seg) toast('Силуети недоступні — буде прямокутник', 2500);
+      const W = audio.videoWidth, H = audio.videoHeight, S = 640 / W, sw = 640, sh = Math.max(16, Math.round(H * S));
+      const small = new OffscreenCanvas(sw, sh), sx = small.getContext('2d', { willReadFrequently: true });
+      const dk = Math.min(1, 1280 / Math.max(W, H)), dw = Math.round(W * dk), dh = Math.round(H * dk);
+      const dc = vt.rot ? new OffscreenCanvas(dw, dh) : null, dx2 = dc && dc.getContext('2d', { willReadFrequently: true });
+      const dus = [...vt.du.slice(0, 200)].sort((a, b) => a - b), fps = Math.min(120, Math.max(5, vt.ts / (dus[dus.length >> 1] || vt.ts / 30)));
+      const step = fps > 40 ? 2 : 1, maskEvery = Math.max(1, Math.round(fps / step / 3));
+      const cl = q => [Math.max(0, q[0]), Math.max(0, q[1]), Math.min(W, q[2]), Math.min(H, q[3])];
+      const side = 0.16 * Math.min(W, H);
+      let b = cl([fx - side / 2, fy - side / 2, fx + side / 2, fy + side / 2]), kx = (fx - b[0]) / (b[2] - b[0]), ky = (fy - b[1]) / (b[3] - b[1]);
+      if (!res || res.key !== rk(t)) res = { key: rk(t), start: T0(), end, W, H, zoom: 1, backend: '', sec: 0, st: [], objs: [], auto: false };
+      const obj = { id: Math.max(0, ...res.objs.map(o => o.id)) + 1, label: 'людина', man: true, col: opt.col, b: [], m: [] };
+      let prevP = null, idx = 0, pi = 0, first = true;
+      const med = v => v.sort((p, q) => p - q)[v.length >> 1];
+      const bboxOf = M => {               // рамка того, що вирізано (пікселі кадру)
+        let x0 = M.w, y0 = M.h, x1 = -1, y1 = -1;
+        for (let y = 0; y < M.h; y++) for (let x = 0; x < M.w; x++) if (M.m[y * M.w + x] > 127) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        if (x1 < 0) return null; const gx = (M.rg[2] - M.rg[0]) / M.w, gy = (M.rg[3] - M.rg[1]) / M.h;
+        return [M.rg[0] + x0 * gx, M.rg[1] + y0 * gy, M.rg[0] + (x1 + 1) * gx, M.rg[1] + (y1 + 1) * gy];
+      };
+      const onFrame = async (f, ft) => {
+        if (idx++ % step) return;
+        drawRot(sx, f, sw, sh, vt.rot);
+        const P = pyr(toGray(sx.getImageData(0, 0, sw, sh), sw, sh), sw, sh);
+        if (prevP) {
+          const w = b[2] - b[0], h = b[3] - b[1], bx = [b[0] - w / 2, b[1] - h / 2, b[2] + w / 2, b[3] + h / 2].map(v => v * S);
+          const pts = corners(prevP[0], 40, 3, bx[0], bx[1], bx[2], bx[3]), nx = pts.length >= 3 ? lk(prevP, P, pts, 6) : [], dxs = [], dys = [];
+          nx.forEach((q, i) => { if (q) { dxs.push(q[0] - pts[i][0]); dys.push(q[1] - pts[i][1]); } });
+          let mx = 0, my = 0;
+          if (dxs.length >= 3) { mx = med(dxs) / S; my = med(dys) / S; }
+          else {                             // поруч не за що зачепитись — за рухом усього кадру
+            const p0 = corners(prevP[0], 200, 12), p1 = lk(prevP, P, p0), a = [], c = [];
+            p1.forEach((q, i) => { if (q) { a.push(p0[i]); c.push(q); } });
+            const M = similarity(a, c);
+            if (M) { const cx = (b[0] + b[2]) / 2 * S, cy = (b[1] + b[3]) / 2 * S; mx = (M.a * cx - M.b * cy + M.tx - cx) / S; my = (M.b * cx + M.a * cy + M.ty - cy) / S; }
+          }
+          b = [b[0] + mx, b[1] + my, b[2] + mx, b[3] + my];
+        }
+        prevP = P;
+        if (seg && (first || pi % maskEvery === 0)) {
+          const kp = [b[0] + kx * (b[2] - b[0]), b[1] + ky * (b[3] - b[1])];
+          let m = null;
+          try {
+            if (vt.rot) { drawRot(dx2, f, dw, dh, vt.rot); m = maskOf(dc, dk, b, W, H, ft, kp); }
+            else m = maskOf(f, f.displayWidth / W, b, W, H, ft, kp);
+          } catch (e) { console.warn(e); }
+          const nb = m && bboxOf(m);
+          if (nb) {
+            const a0 = (b[2] - b[0]) * (b[3] - b[1]), a1 = (nb[2] - nb[0]) * (nb[3] - nb[1]);
+            if (first) b = nb;
+            else if (a1 > a0 * 0.4 && a1 < a0 * 2.5) b = b.map((v, i) => 0.5 * v + 0.5 * nb[i]);
+            b = cl(b); kx = Math.max(0, Math.min(1, (kp[0] - b[0]) / Math.max(1, b[2] - b[0]))); ky = Math.max(0, Math.min(1, (kp[1] - b[1]) / Math.max(1, b[3] - b[1])));
+            m.bm = b.map(v => Math.round(v)); obj.m.push(m);
+          }
+        } else if (first) { const s2 = 0.05 * Math.min(W, H); b = cl([fx - s2, fy - s2 * 1.6, fx + s2, fy + s2 * 1.6]); kx = ky = 0.5; }
+        first = false; pi++;
+        obj.b.push([+ft.toFixed(4), ...b.map(v => Math.round(v))]);
+        const el = (performance.now() - T0s) / 1000, done = (ft - start) / len;
+        say('Виділення… ' + Math.round(done * 100) + '% · ' + Math.round(el) + ' с' + (done > 0.05 ? ' · лишилось ~' + Math.max(0, Math.round(el / done - el)) + ' с' : ''));
+      };
+      await forEachFrame(t, vt, dcfg, start, end, onFrame);
+      if (obj.b.length < 2) throw new Error('немає кадрів');
+      res.objs.push(obj); resKey = rk(t); ver++;
+      if (!opt.boxes) { opt.boxes = true; saveOpt(); }
+      await idb.put('ai:' + rk(t), res).catch(() => {});
+      toast('Виділено (' + obj.id + ') до кінця шматка за ' + Math.round((performance.now() - T0s) / 1000) + ' с', 2500);
+    } catch (err) { console.error(err); toast('Виділення не вдалося: ' + (err && err.message || err), 3000); }
     finally { busyAI = false; say(''); }
   };
   // послідовне розпакування кадрів [start, end] (кадри після cb закриваються)
@@ -5558,6 +5649,7 @@ const AI = (() => {
   // force — для «Зберегти» (там свій вибір), інакше — як увімкнено у вікні 🎯
   R.stabAt = (t, force) => (R.has() && (force || opt.stab)) ? lerpAt(res.st, t) : null;     // [dx, dy, da] у пікселях кадру
   R.boxesAt = (t, force) => (R.has() && (force || opt.boxes)) ? res.objs.map(o => { const b = lerpAt(o.b, t); return b && { id: o.id, label: o.label, b }; }).filter(Boolean) : [];
+  R.recolor = (id, col) => { const o = res && res.objs.find(x => x.id === id); if (o) { o.col = col; idb.put('ai:' + res.key, res).catch(() => {}); ver++; } };
   R.zoom = () => res ? res.zoom : 1;
   R.opt = opt;
   // матриця стабілізації (як у прототипі): поворот на da навколо центру з наближенням zoom і зсув
@@ -5569,19 +5661,22 @@ const AI = (() => {
   // малювання рамок на полотні c (кадр у прямокутнику F, k — масштаб кадр→полотно)
   // силует: маска (≤48 px) → червоне полотно, кешується
   const RED = '#ff2a2a', FILL = 0.45, mcache = new WeakMap();
-  const maskCv = M => {
-    let cv = mcache.get(M); if (cv) return cv;
-    cv = new OffscreenCanvas(M.w, M.h); const id = new ImageData(M.w, M.h);
-    for (let i = 0; i < M.m.length; i++) { id.data[i * 4] = 255; id.data[i * 4 + 1] = 42; id.data[i * 4 + 2] = 42; id.data[i * 4 + 3] = M.m[i]; }
-    cv.getContext('2d').putImageData(id, 0, 0); mcache.set(M, cv); return cv;
+  const COLS = ['#ff2a2a', '#ffd400', '#3cff5a', '#2ad4ff', '#ff3cf0', '#ffffff'];
+  if (!COLS.includes(opt.col)) opt.col = RED;
+  const maskCv = (M, col) => {
+    let e = mcache.get(M); if (e && e.col === col) return e.cv;
+    const cv = new OffscreenCanvas(M.w, M.h), id = new ImageData(M.w, M.h), n = parseInt(col.slice(1), 16);
+    for (let i = 0; i < M.m.length; i++) { id.data[i * 4] = n >> 16; id.data[i * 4 + 1] = (n >> 8) & 255; id.data[i * 4 + 2] = n & 255; id.data[i * 4 + 3] = Math.max(0, Math.min(255, (M.m[i] - 90) * 3)); }
+    cv.getContext('2d').putImageData(id, 0, 0); mcache.set(M, { col, cv }); return cv;
   };
   // де маска M зараз: її ділянка відносно рамки — за поточною рамкою b
   const placeM = (M, b) => {
     const sx = (b[2] - b[0]) / Math.max(1, M.bm[2] - M.bm[0]), sy = (b[3] - b[1]) / Math.max(1, M.bm[3] - M.bm[1]);
     return [b[0] + (M.rg[0] - M.bm[0]) * sx, b[1] + (M.rg[1] - M.bm[1]) * sy, b[0] + (M.rg[2] - M.bm[0]) * sx, b[1] + (M.rg[3] - M.bm[1]) * sy];
   };
-  let tmp = null;
+  let tmp = null, tmp2 = null;
   function silhouette(c, o, b, t, F, k) {
+    const col = o.col || RED;
     const ms = o.m; if (!ms || !ms.length) return false;
     let i = -1; for (let j = 0; j < ms.length; j++) if (ms[j].t <= t) i = j;
     const A = ms[Math.max(0, i)], B = i >= 0 && i + 1 < ms.length ? ms[i + 1] : null;
@@ -5594,9 +5689,17 @@ const AI = (() => {
     if (!tmp) tmp = new OffscreenCanvas(tw, th);
     if (tmp.width < tw || tmp.height < th) { tmp.width = Math.max(tmp.width, tw); tmp.height = Math.max(tmp.height, th); }
     const x = tmp.getContext('2d'); x.clearRect(0, 0, tw, th); x.globalCompositeOperation = 'lighter'; x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
-    parts.forEach(([M, a], j) => { const q = boxes[j]; x.globalAlpha = a; x.drawImage(maskCv(M), q[0] - X0, q[1] - Y0, q[2] - q[0], q[3] - q[1]); });
+    parts.forEach(([M, a], j) => { const q = boxes[j]; x.globalAlpha = a; x.drawImage(maskCv(M, col), q[0] - X0, q[1] - Y0, q[2] - q[0], q[3] - q[1]); });
     x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
     c.save(); c.globalAlpha = FILL; c.drawImage(tmp, 0, 0, tw, th, X0, Y0, tw, th); c.restore();
+    // обвідка по краю силуету: копії, зсунуті навсібіч, мінус сам силует
+    const lw = Math.max(2, Math.round(F.w / 400)), pw = tw + 2 * lw, ph = th + 2 * lw;
+    if (!tmp2) tmp2 = new OffscreenCanvas(pw, ph);
+    if (tmp2.width < pw || tmp2.height < ph) { tmp2.width = Math.max(tmp2.width, pw); tmp2.height = Math.max(tmp2.height, ph); }
+    const y = tmp2.getContext('2d'); y.clearRect(0, 0, pw, ph);
+    for (let a = 0; a < 8; a++) y.drawImage(tmp, 0, 0, tw, th, lw + Math.round(Math.cos(a * Math.PI / 4) * lw), lw + Math.round(Math.sin(a * Math.PI / 4) * lw), tw, th);
+    y.globalCompositeOperation = 'destination-out'; y.drawImage(tmp, 0, 0, tw, th, lw, lw, tw, th); y.globalCompositeOperation = 'source-over';
+    c.drawImage(tmp2, 0, 0, pw, ph, X0 - lw, Y0 - lw, pw, ph);
     return true;
   }
   R.drawBoxes = (c, t, F, force) => {
@@ -5606,10 +5709,10 @@ const AI = (() => {
       const x1 = F.x + o.b[0] * k, y1 = F.y + o.b[1] * k, x2 = F.x + o.b[2] * k, y2 = F.y + o.b[3] * k;
       const obj = res.objs.find(q => q.id === o.id);
       if (!silhouette(c, obj, o.b, t, F, k)) {     // масок немає (старіша обробка) — червона напівпрозора рамка
-        c.save(); c.globalAlpha = FILL; c.fillStyle = RED; c.fillRect(x1, y1, x2 - x1, y2 - y1); c.restore();
+        c.save(); c.globalAlpha = FILL; c.fillStyle = obj.col || RED; c.fillRect(x1, y1, x2 - x1, y2 - y1); c.globalAlpha = 1; c.strokeStyle = obj.col || RED; c.lineWidth = lw; c.strokeRect(x1, y1, x2 - x1, y2 - y1); c.restore();
       }
       c.font = `700 ${fs}px sans-serif`; c.textBaseline = 'top';
-      const lab = o.id + ' ' + o.label, tw = c.measureText(lab).width, ty = y1 > fs + 6 ? y1 - fs - 6 : y2 + 2;
+      const lab = (o.id + ' ' + (o.label || '')).trim(), tw = c.measureText(lab).width, ty = y1 > fs + 6 ? y1 - fs - 6 : y2 + 2;
       c.fillStyle = 'rgba(0,0,0,.75)'; c.fillRect(x1, ty, tw + 8, fs + 5); c.fillStyle = '#fff'; c.fillText(lab, x1 + 4, ty + 3);
     }
   };
@@ -5651,12 +5754,22 @@ const AI = (() => {
     if (key !== 'none') R.drawBoxes(ctx, t, { x: F.x * d, y: F.y * d, w: F.w * d, h: F.h * d });
   })();
   // дотик по рамці → вікно 🎯 з цим об'єктом (true — дотик забрано)
+  let picking = false;
+  const setPick = on => { picking = on; document.body.classList.toggle('aipick', on); };
   R.tap = (x, y) => {
-    if (!R.has() || !opt.boxes || $('dlgAI').open) return false;
+    if ($('dlgAI').open) return false;
     const r = box.getBoundingClientRect(), F = frameCss();
     let p = new DOMPoint(x - r.left - r.width / 2, y - r.top - r.height / 2);
     try { const m = getComputedStyle(cv).transform; if (m && m !== 'none') p = new DOMMatrix(m).inverse().transformPoint(p); } catch {}
-    const k = res.W / F.w, fx = (p.x + r.width / 2 - F.x) * k, fy = (p.y + r.height / 2 - F.y) * k, tol = 14 * k;
+    const k = (audio.videoWidth || 16) / F.w, fx = (p.x + r.width / 2 - F.x) * k, fy = (p.y + r.height / 2 - F.y) * k, tol = 14 * k;
+    if (picking) {
+      setPick(false);
+      if (fx < 0 || fy < 0 || fx > audio.videoWidth || fy > audio.videoHeight) { toast('Повз кадр'); return true; }
+      if (!audio.paused) audio.pause();
+      R.markAt(fx, fy, say);
+      return true;
+    }
+    if (!R.has() || !opt.boxes) return false;
     const t = Rev.active ? Rev.time() : audio.currentTime;
     let hit = 0, area = Infinity;           // найменша рамка під пальцем (з запасом 14 px)
     for (const o of R.boxesAt(t)) {
@@ -5676,16 +5789,21 @@ const AI = (() => {
     const t = tracks[cur], st = T0(), en = T1();
     $('aiInfo').textContent = t ? 'Шматок: ' + fmtS(st) + ' – ' + fmtS(en) + ' (' + Math.round(en - st) + ' с). Обробляється те, що між обрізкою й кінцем шматка.' : 'Спочатку відкрийте відео';
     $('aiRun').disabled = busyAI || !t;
-    $('aiRun').textContent = R.has() ? 'Обробити заново' : 'Обробити шматок';
+    $('aiRun').textContent = R.has() && res.auto !== false ? 'Обробити заново' : 'Обробити шматок';
     $('aiBoxes').checked = opt.boxes; $('aiStab').checked = opt.stab;
     const has = R.has();
     $('aiOpts').hidden = !has; $('aiDel').hidden = !has;
-    if (has && !busyAI) $('aiProg').textContent = 'Оброблено ' + fmtS(res.start) + ' – ' + fmtS(res.end) + ' за ' + res.sec + ' с (' + res.backend + '). Об’єктів: ' + res.objs.length + '.';
+    $('aiMark').disabled = busyAI || !t;
+    const cols = $('aiCols'); cols.querySelectorAll('b').forEach(x => x.remove());
+    for (const c of COLS) { const s = document.createElement('b'); s.style.background = c; s.className = c === opt.col ? 'on' : ''; s.onclick = () => { opt.col = c; saveOpt(); renderDlg(); }; cols.appendChild(s); }
+    if (has && !busyAI && res.auto === false) $('aiProg').textContent = 'Виділено дотиком: ' + res.objs.length + '. Колір — дотик по номеру.';
+    else if (has && !busyAI) $('aiProg').textContent = 'Оброблено ' + fmtS(res.start) + ' – ' + fmtS(res.end) + ' за ' + res.sec + ' с (' + res.backend + '). Об’єктів: ' + res.objs.length + '.';
     const list = $('aiList'); list.innerHTML = '';
     if (has && !res.objs.length) list.innerHTML = '<div class="ainone">Об’єктів не знайдено</div>';
     if (has) for (const o of res.objs) {
       const row = document.createElement('div'); row.className = 'airow' + (o.id === focus ? ' sel' : '');
-      const n = document.createElement('span'); n.className = 'ain'; n.textContent = o.id; n.style.background = RED; n.style.color = '#fff';
+      const n = document.createElement('span'); n.className = 'ain'; n.textContent = o.id; n.style.background = o.col || RED; n.style.color = (o.col || RED) === '#ff2a2a' ? '#fff' : '#111'; n.title = 'Змінити колір';
+      n.onclick = () => { R.recolor(o.id, COLS[(COLS.indexOf(o.col || RED) + 1) % COLS.length]); renderDlg(o.id); };
       const inp = document.createElement('input'); inp.value = o.label; inp.maxLength = 40; inp.placeholder = 'підпис';
       inp.onchange = () => R.rename(o.id, inp.value.trim());
       const go = document.createElement('button'); go.textContent = '⌖'; go.title = 'Показати';
@@ -5704,6 +5822,13 @@ const AI = (() => {
     const p = R.analyze(say); renderDlg();
     await p; renderDlg();
   };
+  $('aiMark').onclick = () => {
+    if (!hasTrack() || !audio.videoWidth) return toast('Спочатку відкрийте відео');
+    if (!audio.paused) audio.pause();
+    dlg.close(); setPick(true);
+    toast('Торкніться на відео того, кого виділити — далі він виділятиметься сам до кінця шматка', 3500);
+  };
+  $('btnAI').addEventListener('click', () => setPick(false));
   $('aiBoxes').onchange = () => { opt.boxes = $('aiBoxes').checked; saveOpt(); ver++; };
   $('aiStab').onchange = () => { opt.stab = $('aiStab').checked; saveOpt(); ver++; };
   $('aiDel').onclick = async () => { await R.clear(); renderDlg(); };
@@ -7253,7 +7378,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v272';
+const APP_VER = 'v273';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
