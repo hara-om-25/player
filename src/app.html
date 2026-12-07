@@ -5662,8 +5662,23 @@ const AI = (() => {
         const cx = (b[0] + b[2]) / 2 * dk, cy = (b[1] + b[3]) / 2 * dk, hw = (b[2] - b[0]) * dk / 2, hh = (b[3] - b[1]) * dk / 2, R = Math.max(hw, hh) * 2 + 8;
         const G = grab([cx - R, cy - R, cx + R, cy + R]); if (!G) return null;
         const bg = median(G), thr = bg + pol * con * 0.5, px = Math.max(3, hw * 0.3), py = Math.max(3, hh * 0.3);
-        const C = region(G, j => { const x = G.x0 + j % G.w, y = G.y0 + ((j / G.w) | 0); return Math.abs(x - cx) <= hw + px && Math.abs(y - cy) <= hh + py && pol * (G.g[j] - thr) > 0; });
+        // частини, що доходять до краю шматка (дорога, що тягнеться далеко), — не людина, навіть якщо проходять поруч
+        const pass = j => pol * (G.g[j] - thr) > 0, lab = new Int32Array(G.w * G.h), keep = new Set();
+        let id = 0;
+        for (let i = 0; i < lab.length; i++) if (!lab[i] && pass(i)) {
+          id++; const st = [i]; lab[i] = id; let edge = false, near = false;
+          while (st.length) {
+            const k = st.pop(), x = k % G.w, y = (k / G.w) | 0;
+            if (x === 0 || y === 0 || x === G.w - 1 || y === G.h - 1) edge = true;
+            if (Math.abs(G.x0 + x - cx) <= hw + px && Math.abs(G.y0 + y - cy) <= hh + py) near = true;
+            for (const j of [x > 0 ? k - 1 : -1, x < G.w - 1 ? k + 1 : -1, y > 0 ? k - G.w : -1, y < G.h - 1 ? k + G.w : -1]) if (j >= 0 && !lab[j] && pass(j)) { lab[j] = id; st.push(j); }
+          }
+          if (near && !edge) keep.add(id);
+        }
+        const C = keep.size ? region(G, j => keep.has(lab[j])) : null;
         if (!C || C.n < refN * 0.25 || C.n > refN * 3 + 30) return null;
+        { const w0 = (b[2] - b[0]) * dk, h0 = (b[3] - b[1]) * dk, w1 = C.bb[2] - C.bb[0], h1 = C.bb[3] - C.bb[1];
+          if (w1 > w0 * 1.6 + 4 || h1 > h0 * 1.6 + 4) return null; }     // різко виросло — зачепило щось інше
         let ext = 0; for (let i = 0; i < C.m.length; i++) if (C.m[i]) ext = Math.max(ext, pol * (G.g[i] - bg));
         if (ext > 4) con = 0.85 * con + 0.15 * ext;
         refN = 0.9 * refN + 0.1 * C.n;
@@ -7520,7 +7535,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v276';
+const APP_VER = 'v277';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
