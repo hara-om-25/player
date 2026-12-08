@@ -1199,7 +1199,7 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
 <dialog id="dlgAI">
   <h3>Виділення</h3>
   <p id="aiInfo"></p>
-  <div class="row" style="justify-content:flex-start;margin-top:4px;flex-wrap:wrap"><button class="accent" id="aiMark">✋ Обвести ціль</button><button class="accent" id="aiStabRun">Стабілізувати</button></div>
+  <div class="row" style="justify-content:flex-start;margin-top:4px;flex-wrap:wrap"><button class="accent" id="aiRect">▭ Квадрат</button><button class="accent" id="aiEll">◯ Кружок</button><button class="accent" id="aiStabRun">Стабілізувати</button></div>
   <div class="aicols" id="aiCols"><span>Колір виділення:</span></div>
   <div class="aiprog" id="aiProg"></div>
   <div id="aiOpts">
@@ -5494,7 +5494,8 @@ const AI = (() => {
         return toMask(G, C, ft);
       };
       if (!res || res.key !== rk(t)) res = { key: rk(t), start: T0(), end, W, H, zoom: 1, backend: '', sec: 0, st: [], objs: [], auto: false };
-      const obj = { id: Math.max(0, ...res.objs.map(o => o.id)) + 1, label: 'людина', man: true, col: opt.col, b: [], m: [] };
+      const obj = { id: Math.max(0, ...res.objs.map(o => o.id)) + 1, label: 'ОС', man: true, col: opt.col, b: [], m: [] };
+      if (spec.shape) { obj.shape = spec.shape; obj.k = []; }
       const med = v => v.sort((p, q) => p - q)[v.length >> 1];
       // сірий кадр 640 px, злегка розмитий (шум тепловізора / аналогового відео заважає LK)
       const gray = f => { drawRot(sx, f, sw, sh, vt.rot); return blur3(toGray(sx.getImageData(0, 0, sw, sh), sw, sh), sw, sh); };
@@ -5593,7 +5594,18 @@ const AI = (() => {
       const prog = () => { const el = (performance.now() - T0s) / 1000, d = Math.min(1, doneSec / total); say('Виділення… ' + Math.round(d * 100) + '% · ' + Math.round(el) + ' с' + (d > 0.05 ? ' · лишилось ~' + Math.max(0, Math.round(el / d - el)) + ' с' : '')); };
       say('Виділення… шукаю нерухомі написи');
       try { okS = await staticMask(t, vt, dcfg, Math.max(T0b, start - 2), Math.min(end, start + 2), sw, sh, gray, step); } catch { okS = null; }
-      const toF = q => q.map(v => +(v / S).toFixed(1)), rec = (ft, q) => { const F = toF(q); return [[+ft.toFixed(4), ...F], [+ft.toFixed(4), ...bboxOf(F).map(v => Math.round(v))]]; };
+      let A0 = 0, H0 = null;
+      // квадрат / кружок: лише зсув і наближення (без повороту — фігура не «завалюється» разом з камерою)
+      const toF = q => q.map(v => +(v / S).toFixed(1)), rec = (ft, q) => {
+        const F = toF(q);
+        if (spec.shape) {
+          if (!H0) { const bb = bboxOf(F); H0 = [(bb[2] - bb[0]) / 2, (bb[3] - bb[1]) / 2]; A0 = areaOf(F); }
+          let cx = 0, cy = 0; for (let i = 0; i < F.length; i += 2) { cx += F[i]; cy += F[i + 1]; } cx /= F.length / 2; cy /= F.length / 2;
+          const k = Math.sqrt(areaOf(F) / Math.max(1e-6, A0));
+          return [null, [+ft.toFixed(4), ...[cx - H0[0] * k, cy - H0[1] * k, cx + H0[0] * k, cy + H0[1] * k].map(v => +v.toFixed(1))]];
+        }
+        return [[+ft.toFixed(4), ...F], [+ft.toFixed(4), ...bboxOf(F).map(v => Math.round(v))]];
+      };
       // вперед: від кадру, де обвели, до кінця шматка
       const fwd = [], fwdP = []; let P0first = null, ft0 = null, poly0 = null, step1 = null, idx = 0;
       await forEachFrame(t, vt, dcfg, start, end, async (f, ft) => {
@@ -5604,7 +5616,7 @@ const AI = (() => {
         if (!step1) {
           const r = firstSeg(ft); if (!r) throw new Error('не вдалося виділити — обведіть ще раз');
           const src = spec.poly || [[r.box[0], r.box[1]], [r.box[2], r.box[1]], [r.box[2], r.box[3]], [r.box[0], r.box[3]]];
-          poly0 = resample(src).map(v => v * S); q = poly0; step1 = mkTracker(P, poly0); P0first = P; ft0 = ft;
+          poly0 = (spec.shape ? src.flat() : resample(src)).map(v => v * S); obj.t0 = +ft.toFixed(4); q = poly0; step1 = mkTracker(P, poly0); P0first = P; ft0 = ft;
         } else q = step1(P);
         const [pp, bb] = rec(ft, q); fwdP.push(pp); fwd.push(bb);
         doneSec = ft - start; prog();
@@ -5623,7 +5635,7 @@ const AI = (() => {
         }
         if (cs <= T0b + 1e-3) break;
       }
-      obj.b = back.reverse().concat(fwd); obj.p = backP.reverse().concat(fwdP); obj.m = [];
+      obj.b = back.reverse().concat(fwd); if (!spec.shape) obj.p = backP.reverse().concat(fwdP); obj.m = [];
       if (obj.b.length < 2) throw new Error('немає кадрів');
       res.objs.push(obj); resKey = rk(t); ver++;
       if (!opt.boxes) { opt.boxes = true; saveOpt(); }
@@ -5721,7 +5733,23 @@ const AI = (() => {
   };
   // force — для «Зберегти» (там свій вибір), інакше — як увімкнено у вікні 🎯
   R.stabAt = (t, force) => (R.has() && res.st && res.st.length && (force || opt.stab)) ? lerpAt(res.st, t) : null;     // [dx, dy, da] у пікселях кадру
-  R.boxesAt = (t, force) => (R.has() && (force || opt.boxes || opt.labels)) ? res.objs.map(o => { const b = lerpAt(o.b, t); return b && { id: o.id, label: o.label, b }; }).filter(Boolean) : [];
+  // поправки користувача o.k = [[t, dx, dy, sx, sy]]: між ними — плавно, до першої / після останньої — як у ній
+  const corrAt = (K, t) => { if (!K || !K.length) return null; if (t <= K[0][0]) return K[0].slice(1); const L = K[K.length - 1]; if (t >= L[0]) return L.slice(1); return lerpAt(K, t); };
+  const rawAt = (o, t) => lerpAt(o.b, t);
+  const boxOf = (o, t) => {
+    const b = rawAt(o, t); if (!b) return null;
+    // там, де фігуру намалювали (o.t0), вона правильна — поправки діють від неї плавно
+    const K = o.k && o.k.length && o.t0 != null && !o.k.some(e => Math.abs(e[0] - o.t0) < 0.05) ? [...o.k, [o.t0, 0, 0, 1, 1]].sort((p, q) => p[0] - q[0]) : o.k;
+    const c = corrAt(K, t); if (!c) return b;
+    const cx = (b[0] + b[2]) / 2 + c[0], cy = (b[1] + b[3]) / 2 + c[1], hw = (b[2] - b[0]) / 2 * c[2], hh = (b[3] - b[1]) / 2 * c[3];
+    return [cx - hw, cy - hh, cx + hw, cy + hh];
+  };
+  const setCorr = (o, t, nb) => {
+    const b = rawAt(o, t); if (!b) return;
+    const k = [+t.toFixed(4), (nb[0] + nb[2] - b[0] - b[2]) / 2, (nb[1] + nb[3] - b[1] - b[3]) / 2, (nb[2] - nb[0]) / Math.max(1, b[2] - b[0]), (nb[3] - nb[1]) / Math.max(1, b[3] - b[1])].map((v, i) => i ? +v.toFixed(i > 2 ? 4 : 1) : v);
+    o.k = (o.k || []).filter(e => Math.abs(e[0] - t) > 0.03); o.k.push(k); o.k.sort((p, q) => p[0] - q[0]); ver++;
+  };
+  R.boxesAt = (t, force) => (R.has() && (force || opt.boxes || opt.labels)) ? res.objs.map(o => { const b = boxOf(o, t); return b && { id: o.id, label: o.label, b }; }).filter(Boolean) : [];
   R.recolor = (id, col) => { const o = res && res.objs.find(x => x.id === id); if (o) { o.col = col; idb.put('ai:' + res.key, res).catch(() => {}); ver++; } };
   R.zoom = () => res ? res.zoom : 1;
   R.opt = opt;
@@ -5750,6 +5778,20 @@ const AI = (() => {
   let tmp = null, tmp2 = null;
   function silhouette(c, o, b, t, F, k) {
     const col = o.col || RED;
+    if (o.shape) {                             // квадрат / кружок, намальований користувачем (v284)
+      const x1 = F.x + b[0] * k, y1 = F.y + b[1] * k, x2 = F.x + b[2] * k, y2 = F.y + b[3] * k, lw = Math.max(2, Math.round(F.w / 300));
+      const path = () => { c.beginPath(); if (o.shape === 'ell') c.ellipse((x1 + x2) / 2, (y1 + y2) / 2, Math.max(1, (x2 - x1) / 2), Math.max(1, (y2 - y1) / 2), 0, 0, Math.PI * 2); else c.rect(x1, y1, x2 - x1, y2 - y1); };
+      c.save(); path(); c.globalAlpha = 0.15; c.fillStyle = col; c.fill();
+      c.globalAlpha = 1; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = lw + 2; c.stroke(); c.strokeStyle = col; c.lineWidth = lw; c.stroke();
+      if (c === ctx && audio.paused && !Rev.active) {       // на паузі: тягнути — посунути, кутик — розмір
+        hits.push({ id: o.id, kind: 'move', x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
+        const hs = Math.max(14, F.w / 60), hx = x2 - hs / 2, hy = y2 - hs / 2;
+        c.fillStyle = col; c.strokeStyle = '#000'; c.lineWidth = 2; c.fillRect(hx, hy, hs, hs); c.strokeRect(hx, hy, hs, hs);
+        c.beginPath(); c.moveTo(hx + hs * 0.3, hy + hs * 0.7); c.lineTo(hx + hs * 0.7, hy + hs * 0.3); c.stroke();
+        hits.push({ id: o.id, kind: 'size', x: hx, y: hy, w: hs, h: hs });
+      }
+      c.restore(); return true;
+    }
     if (o.p && o.p.length) {                   // контур, обведений пальцем і перенесений на кожен кадр (v283)
       const q = lerpAt(o.p, t); if (!q) return true;
       c.save(); c.beginPath();
@@ -5813,7 +5855,7 @@ const AI = (() => {
         c.restore();
       }
       c.fillStyle = 'rgba(0,0,0,.75)'; c.fillRect(lx, ly, lwd, lht); c.fillStyle = '#fff'; c.fillText(lb, lx + 4, ly + 3);
-      if (c === ctx) hits.push({ id: o.id, x: lx, y: ly, w: lwd, h: lht });
+      if (c === ctx) hits.push({ id: o.id, kind: 'label', x: lx, y: ly, w: lwd, h: lht });
     }
   };
   // підпис за замовчуванням — вгорі праворуч від виділеного
@@ -5851,7 +5893,7 @@ const AI = (() => {
     // рамки
     const d = Math.min(2, devicePixelRatio || 1), cw = Math.max(2, Math.round(F.W * d)), ch = Math.max(2, Math.round(F.H * d));
     if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; lastKey = ''; }
-    const key = on && (opt.boxes || opt.labels) ? t.toFixed(3) + (opt.boxes ? 's' : '') + (opt.labels ? 'l' : '') + '|' + ver + '|' + cw + 'x' + ch + fitMode : 'none';
+    const key = on && (opt.boxes || opt.labels) ? t.toFixed(3) + (opt.boxes ? 's' : '') + (opt.labels ? 'l' : '') + (audio.paused && !Rev.active ? 'p' : '') + '|' + ver + '|' + cw + 'x' + ch + fitMode : 'none';
     if (key === lastKey) return; lastKey = key;
     ctx.clearRect(0, 0, cw, ch); hits = [];
     if (key !== 'none') R.drawBoxes(ctx, t, { x: F.x * d, y: F.y * d, w: F.w * d, h: F.h * d });
@@ -5866,33 +5908,34 @@ const AI = (() => {
     return [(p.x + r.width / 2 - F.x) * k, (p.y + r.height / 2 - F.y) * k, k];
   };
   // вибір: дотик — пляма під пальцем, обвести пальцем — усе тепле всередині обведеного
-  let picking = false, lasso = null;
+  let picking = false, lasso = null, pickShape = 'rect';
+  const HINT = 'Проведіть пальцем від кута до кута';
   const lc = document.createElement('canvas'); lc.id = 'aiLasso'; box.appendChild(lc);
   const lctx = lc.getContext('2d');
-  const setPick = on => { const was = picking; picking = on; lasso = null; document.body.classList.toggle('aipick', on); lctx.clearRect(0, 0, lc.width, lc.height); if (on || was) say(on ? 'Обведіть ціль пальцем' : ''); };
+  const setPick = (on, shp) => { const was = picking; picking = on; if (shp) pickShape = shp; lasso = null; document.body.classList.toggle('aipick', on); lctx.clearRect(0, 0, lc.width, lc.height); if (on || was) say(on ? HINT : ''); };
   const drawLasso = () => {
     const r = box.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1);
     if (lc.width !== Math.round(r.width * d) || lc.height !== Math.round(r.height * d)) { lc.width = Math.round(r.width * d); lc.height = Math.round(r.height * d); }
     lctx.clearRect(0, 0, lc.width, lc.height); if (!lasso || lasso.length < 2) return;
+    const [a, b] = [lasso[0], lasso[lasso.length - 1]], x1 = (Math.min(a[0], b[0]) - r.left) * d, y1 = (Math.min(a[1], b[1]) - r.top) * d, x2 = (Math.max(a[0], b[0]) - r.left) * d, y2 = (Math.max(a[1], b[1]) - r.top) * d;
     lctx.lineWidth = 3 * d; lctx.strokeStyle = opt.col || RED; lctx.setLineDash([8 * d, 5 * d]); lctx.beginPath();
-    lasso.forEach(([x, y], i) => i ? lctx.lineTo((x - r.left) * d, (y - r.top) * d) : lctx.moveTo((x - r.left) * d, (y - r.top) * d)); lctx.stroke();
+    if (pickShape === 'ell') lctx.ellipse((x1 + x2) / 2, (y1 + y2) / 2, Math.max(1, (x2 - x1) / 2), Math.max(1, (y2 - y1) / 2), 0, 0, Math.PI * 2); else lctx.rect(x1, y1, x2 - x1, y2 - y1);
+    lctx.stroke();
   };
   const stop = e => { e.stopImmediatePropagation(); e.preventDefault(); };
   box.addEventListener('pointerdown', e => { if (!picking) return; stop(e); lasso = [[e.clientX, e.clientY]]; try { box.setPointerCapture(e.pointerId); } catch {} }, true);
   box.addEventListener('pointermove', e => { if (!picking || !lasso) return; stop(e); lasso.push([e.clientX, e.clientY]); drawLasso(); }, true);
   const lup = e => {
     if (!picking || !lasso) return; stop(e);
-    const L = lasso; setPick(false);
+    const L = lasso, shp = pickShape; setPick(false);
     if (e.type === 'pointercancel') return;
-    const xs = L.map(p => p[0]), ys = L.map(p => p[1]), big = Math.max(...xs) - Math.min(...xs) > 14 || Math.max(...ys) - Math.min(...ys) > 14;
     const W = audio.videoWidth, H = audio.videoHeight;
+    const [a, c] = [toFrame(...L[0]), toFrame(...L[L.length - 1])].map(([x, y]) => [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))]);
     if (!audio.paused) audio.pause();
-    if (big && L.length >= 3) {
-      const P = L.map(([x, y]) => toFrame(x, y)).map(([x, y]) => [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))]);
-      R.markAt({ poly: P }, say);
-    } else {
-      setPick(true); toast('Обведіть ціль пальцем', 2500);     // дотиком — ненадійно на тепловізорі: потрібен контур
-    }
+    if (Math.abs(a[0] - c[0]) >= 6 && Math.abs(a[1] - c[1]) >= 6) {
+      const x1 = Math.min(a[0], c[0]), y1 = Math.min(a[1], c[1]), x2 = Math.max(a[0], c[0]), y2 = Math.max(a[1], c[1]);
+      R.markAt({ poly: [[x1, y1], [x2, y1], [x2, y2], [x1, y2]], shape: shp }, say);
+    } else { setPick(true, shp); toast(HINT, 2500); }
   };
   box.addEventListener('pointerup', lup, true); box.addEventListener('pointercancel', lup, true);
   // перетягування підпису пальцем
@@ -5910,13 +5953,20 @@ const AI = (() => {
     if (!h) return;
     const o = res.objs.find(q => q.id === h.id); if (!o) return;
     stop(e); try { box.setPointerCapture(e.pointerId); } catch {}
-    const t = Rev.active ? Rev.time() : audio.currentTime, b = lerpAt(o.b, t);
-    ldrag = { o, x: e.clientX, y: e.clientY, lo: (o.lo || (b ? defLo(b) : [0, -40])).slice(), k: res.W / frameCss().w, moved: false };
+    const t = Rev.active ? Rev.time() : audio.currentTime, b = boxOf(o, t);
+    if (h.kind !== 'label' && !audio.paused) audio.pause();
+    ldrag = { o, kind: h.kind || 'label', t, b0: b && b.slice(), x: e.clientX, y: e.clientY, lo: (o.lo || (b ? defLo(b) : [0, -40])).slice(), k: res.W / frameCss().w, moved: false };
   }, true);
   box.addEventListener('pointermove', e => {
     if (!ldrag) return; stop(e);
     const dx = e.clientX - ldrag.x, dy = e.clientY - ldrag.y; if (Math.abs(dx) + Math.abs(dy) > 3) ldrag.moved = true;
-    ldrag.o.lo = [ldrag.lo[0] + dx * ldrag.k, ldrag.lo[1] + dy * ldrag.k]; ver++;
+    const D = ldrag, B = D.b0, fx = dx * D.k, fy = dy * D.k;
+    if (D.kind === 'label') { D.o.lo = [D.lo[0] + fx, D.lo[1] + fy]; ver++; }
+    else if (B && D.moved && D.kind === 'move') setCorr(D.o, D.t, [B[0] + fx, B[1] + fy, B[2] + fx, B[3] + fy]);
+    else if (B && D.moved && D.kind === 'size') {         // кутик: розмір від центру (центр стоїть)
+      const cx = (B[0] + B[2]) / 2, cy = (B[1] + B[3]) / 2, hw = Math.max(3, (B[2] - B[0]) / 2 + fx), hh = Math.max(3, (B[3] - B[1]) / 2 + fy);
+      setCorr(D.o, D.t, [cx - hw, cy - hh, cx + hw, cy + hh]);
+    }
   }, true);
   const ldUp = e => {
     if (!ldrag) return; stop(e);
@@ -5946,16 +5996,16 @@ const AI = (() => {
   const fmtS = x => fmt(Math.max(0, x - T0()));   // час — як на шкалі (від обрізки)
   function renderDlg(focus) {
     const t = tracks[cur], st = T0(), en = T1();
-    $('aiInfo').textContent = t ? 'Шматок: ' + fmtS(st) + ' – ' + fmtS(en) + ' (' + Math.round(en - st) + ' с). Поставте відео на паузу там, де ціль видно, натисніть «Обвести ціль» і обведіть її пальцем — виділення піде вперед і назад до країв шматка.' : 'Спочатку відкрийте відео';
+    $('aiInfo').textContent = t ? 'Шматок: ' + fmtS(st) + ' – ' + fmtS(en) + ' (' + Math.round(en - st) + ' с). Поставте відео на паузу там, де ціль видно, натисніть «Квадрат» чи «Кружок» і проведіть пальцем від кута до кута — фігура піде за ціллю вперед і назад до країв шматка. Попливла — на паузі посуньте її пальцем, а за кутик змініть розмір: поправка запам’ятовується.' : 'Спочатку відкрийте відео';
     $('aiBoxes').checked = opt.boxes; $('aiLabels').checked = opt.labels; $('aiStab').checked = opt.stab;
     const has = R.has();
     $('aiOpts').hidden = !has; $('aiDel').hidden = !has;
-    $('aiMark').disabled = busyAI || !t; $('aiStabRun').disabled = busyAI || !t;
+    $('aiRect').disabled = $('aiEll').disabled = busyAI || !t; $('aiStabRun').disabled = busyAI || !t;
     $('aiStabRow').hidden = !(has && res.st && res.st.length);
     $('aiStabRun').textContent = has && res.st && res.st.length ? 'Стабілізувати заново' : 'Стабілізувати';
     const cols = $('aiCols'); cols.querySelectorAll('b').forEach(x => x.remove());
     for (const c of COLS) { const s = document.createElement('b'); s.style.background = c; s.className = c === opt.col ? 'on' : ''; s.onclick = () => { opt.col = c; saveOpt(); renderDlg(); }; cols.appendChild(s); }
-    if (has && !busyAI) $('aiProg').textContent = 'Виділено: ' + res.objs.length + '. Колір — дотик по номеру. Підпис на відео можна перетягнути пальцем.';
+    if (has && !busyAI) $('aiProg').textContent = 'Виділено: ' + res.objs.length + '. Колір — дотик по номеру. Підпис і фігуру на відео можна перетягнути пальцем, розмір — за кутик.';
     const list = $('aiList'); list.innerHTML = '';
     if (has) for (const o of res.objs) {
       const row = document.createElement('div'); row.className = 'airow' + (o.id === focus ? ' sel' : '');
@@ -5980,11 +6030,11 @@ const AI = (() => {
     await p; renderDlg();
   };
   $('aiStab').onchange = () => { opt.stab = $('aiStab').checked; saveOpt(); ver++; };
-  $('aiMark').onclick = () => {
+  for (const [id, shp] of [['aiRect', 'rect'], ['aiEll', 'ell']]) $(id).onclick = () => {
     if (!hasTrack() || !audio.videoWidth) return toast('Спочатку відкрийте відео');
     if (!audio.paused) audio.pause();
-    dlg.close(); setPick(true);
-    toast('Обведіть ціль пальцем', 3000);
+    dlg.close(); setPick(true, shp);
+    toast(HINT, 3000);
   };
   $('btnAI').addEventListener('click', () => setPick(false));
   $('aiBoxes').onchange = () => { opt.boxes = $('aiBoxes').checked; saveOpt(); ver++; };
@@ -7536,7 +7586,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v283';
+const APP_VER = 'v284';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
