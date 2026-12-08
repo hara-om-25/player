@@ -5589,6 +5589,49 @@ const AI = (() => {
           return q;
         };
       };
+      // ── стеження за самою ціллю (як «трекінг об'єкта» у відеоредакторах): рух землі лише підказує, де шукати,
+      // а місце й розмір — за тим, як ціль виглядає (нормована кореляція з її зразком у кількох масштабах).
+      const affFit = (A, B) => {             // найменші квадрати: B ≈ D·A (точки — плоскі масиви)
+        const n = A.length / 2; let sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, u = [0, 0, 0], v = [0, 0, 0];
+        for (let i = 0; i < n; i++) { const x = A[2 * i], y = A[2 * i + 1], X = B[2 * i], Y = B[2 * i + 1]; sx += x; sy += y; sxx += x * x; sxy += x * y; syy += y * y; u[0] += x * X; u[1] += y * X; u[2] += X; v[0] += x * Y; v[1] += y * Y; v[2] += Y; }
+        const N = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]], a = solveN(N.map(r => r.slice()), u), b = solveN(N.map(r => r.slice()), v);
+        return a && b ? [a[0], a[1], a[2], b[0], b[1], b[2]] : null;
+      };
+      const TM = 24;                          // зразок цілі — до 24 точок по довшій стороні
+      const mkFollow = (P, bb) => {           // bb — рамка в пікселях малого кадру
+        let cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2, w = Math.max(3, bb[2] - bb[0]), h = Math.max(3, bb[3] - bb[1]), rvx = 0, rvy = 0, lost = 0;
+        const asp = w / h, TW = Math.max(6, Math.round(asp >= 1 ? TM : TM * asp)), TH = Math.max(6, Math.round(asp >= 1 ? TM / asp : TM)), N = TW * TH;
+        const grab = (Pi, x, y, ww, hh, out) => {
+          const l = Math.max(0, Math.min(2, Math.floor(Math.log2(Math.max(ww / TW, hh / TH, 1))))), L = Pi[l], k = 1 / (1 << l);
+          let m = 0; for (let j = 0, i = 0; j < TH; j++) for (let q = 0; q < TW; q++, i++) { const v = smp(L, (x - ww / 2 + (q + 0.5) * ww / TW) * k, (y - hh / 2 + (j + 0.5) * hh / TH) * k); out[i] = v; m += v; }
+          m /= N; let ss = 0; for (let i = 0; i < N; i++) { out[i] -= m; ss += out[i] * out[i]; }
+          const sd = Math.sqrt(ss / N) || 1; for (let i = 0; i < N; i++) out[i] /= sd; return out;
+        };
+        const T = grab(P, cx, cy, w, h, new Float32Array(N)), T0 = T.slice(), tmp = new Float32Array(N);
+        const ncc = (Pi, x, y, ww, hh) => { grab(Pi, x, y, ww, hh, tmp); let c = 0; for (let i = 0; i < N; i++) c += tmp[i] * T[i]; return c / N; };
+        return (P1, D) => {
+          // прогноз: рух землі біля цілі (D) + власний рух цілі відносно землі (rv)
+          let px = cx, py = cy, ds = 1;
+          if (D) { px = D[0] * cx + D[1] * cy + D[2]; py = D[3] * cx + D[4] * cy + D[5]; ds = Math.sqrt(Math.abs(D[0] * D[4] - D[1] * D[3])) || 1; }
+          const gx = px, gy = py; px += rvx; py += rvy; const pw = w * ds, ph = h * ds;
+          const R = Math.max(4, 0.5 * Math.max(pw, ph)) * (1 + Math.min(2, lost * 0.5));
+          let best = -2, bx = px, by = py, bs = 1;
+          for (const sc of [0.94, 1, 1.06]) {
+            const ww = pw * sc, hh = ph * sc; let g = Math.max(1, R / 8), ox = px, oy = py, b = -2, x0 = px, y0 = py, rr = R;
+            while (g >= 0.4) {
+              for (let dy = -rr; dy <= rr + 1e-6; dy += g) for (let dx = -rr; dx <= rr + 1e-6; dx += g) { const v = ncc(P1, ox + dx, oy + dy, ww, hh); if (v > b) { b = v; x0 = ox + dx; y0 = oy + dy; } }
+              ox = x0; oy = y0; rr = g; g /= 2;
+            }
+            if (b > best) { best = b; bx = x0; by = y0; bs = sc; }
+          }
+          if (best > 0.45) {
+            rvx = 0.7 * rvx + 0.3 * (bx - gx); rvy = 0.7 * rvy + 0.3 * (by - gy);
+            cx = bx; cy = by; w = pw * (1 + (bs - 1) * 0.5); h = ph * (1 + (bs - 1) * 0.5); lost = 0;
+            if (best > 0.6) { grab(P1, cx, cy, w, h, tmp); for (let i = 0; i < N; i++) T[i] = 0.8 * T[i] + 0.1 * tmp[i] + 0.1 * T0[i]; }
+          } else { cx = px; cy = py; w = pw; h = ph; lost++; }        // ціль закрита / не видно — за прогнозом
+          return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+        };
+      };
       const T0b = T0(), total = Math.max(0.1, end - T0b);
       let doneSec = 0;
       const prog = () => { const el = (performance.now() - T0s) / 1000, d = Math.min(1, doneSec / total); say('Виділення… ' + Math.round(d * 100) + '% · ' + Math.round(el) + ' с' + (d > 0.05 ? ' · лишилось ~' + Math.max(0, Math.round(el / d - el)) + ' с' : '')); };
@@ -5598,6 +5641,7 @@ const AI = (() => {
       // квадрат / кружок: лише зсув і наближення (без повороту — фігура не «завалюється» разом з камерою)
       const toF = q => q.map(v => +(v / S).toFixed(1)), rec = (ft, q) => {
         const F = toF(q);
+        if (spec.shape && Array.isArray(q.fb)) return [null, [+ft.toFixed(4), ...q.fb.map(v => +(v / S).toFixed(1))]];
         if (spec.shape) {
           if (!H0) { const bb = bboxOf(F); H0 = [(bb[2] - bb[0]) / 2, (bb[3] - bb[1]) / 2]; A0 = areaOf(F); }
           let cx = 0, cy = 0; for (let i = 0; i < F.length; i += 2) { cx += F[i]; cy += F[i + 1]; } cx /= F.length / 2; cy /= F.length / 2;
@@ -5607,7 +5651,7 @@ const AI = (() => {
         return [[+ft.toFixed(4), ...F], [+ft.toFixed(4), ...bboxOf(F).map(v => Math.round(v))]];
       };
       // вперед: від кадру, де обвели, до кінця шматка
-      const fwd = [], fwdP = []; let P0first = null, ft0 = null, poly0 = null, step1 = null, idx = 0;
+      const fwd = [], fwdP = []; let P0first = null, ft0 = null, poly0 = null, step1 = null, idx = 0, fol1 = null, prevQ = null;
       await forEachFrame(t, vt, dcfg, start, end, async (f, ft) => {
         if (idx++ % step) return;
         curF = f; fullDrawn = false;
@@ -5616,20 +5660,25 @@ const AI = (() => {
         if (!step1) {
           const r = firstSeg(ft); if (!r) throw new Error('не вдалося виділити — обведіть ще раз');
           const src = spec.poly || [[r.box[0], r.box[1]], [r.box[2], r.box[1]], [r.box[2], r.box[3]], [r.box[0], r.box[3]]];
-          poly0 = (spec.shape ? src.flat() : resample(src)).map(v => v * S); obj.t0 = +ft.toFixed(4); q = poly0; step1 = mkTracker(P, poly0); P0first = P; ft0 = ft;
-        } else q = step1(P);
+          poly0 = (spec.shape ? src.flat() : resample(src)).map(v => v * S); obj.t0 = +ft.toFixed(4);
+          q = poly0; step1 = mkTracker(P, poly0); P0first = P; ft0 = ft;
+          if (spec.shape) { fol1 = mkFollow(P, bboxOf(poly0)); q = poly0.slice(); q.fb = bboxOf(poly0); }
+        } else { const qp = prevQ; q = step1(P); if (fol1) { const fb = fol1(P, affFit(qp, q)); q = q.slice(); q.fb = fb; } }
+        prevQ = Array.from(q);
         const [pp, bb] = rec(ft, q); fwdP.push(pp); fwd.push(bb);
         doneSec = ft - start; prog();
       });
       if (!fwd.length) throw new Error('немає кадрів');
       // назад: від того ж кадру до початку шматка — шматками по 2 с (кадри шматка спершу розпаковуються вперед, потім ідемо назад)
-      const back = [], backP = []; const stepB = mkTracker(P0first, poly0); let laterT = ft0;
+      const back = [], backP = []; const stepB = mkTracker(P0first, poly0), folB = spec.shape ? mkFollow(P0first, bboxOf(poly0)) : null; let laterT = ft0, prevB = poly0.slice();
       while (laterT > T0b + 1e-3) {
         const cs = Math.max(T0b, laterT - 2), fr = []; let k = 0;
         await forEachFrame(t, vt, dcfg, cs, laterT, async (f, ft) => { if (ft < laterT - 1e-4 && k++ % step === 0) fr.push([ft, gray(f)]); });
         if (!fr.length) break;
         for (let i = fr.length - 1; i >= 0; i--) {
-          const [pp, bb] = rec(fr[i][0], stepB(pyr(fr[i][1], sw, sh)));
+          const Pb = pyr(fr[i][1], sw, sh); let q = stepB(Pb);
+          if (folB) { const fb = folB(Pb, affFit(prevB, q)); prevB = Array.from(q); q = q.slice(); q.fb = fb; }
+          const [pp, bb] = rec(fr[i][0], q);
           backP.push(pp); back.push(bb);
           doneSec += laterT - fr[i][0]; laterT = fr[i][0]; prog();
         }
@@ -7586,7 +7635,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v284';
+const APP_VER = 'v285';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
