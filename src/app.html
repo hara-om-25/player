@@ -724,6 +724,8 @@ body.aipick #vidbox { cursor: crosshair; outline: 3px dashed var(--accent); outl
 #dlgPick > h3 { grid-column: 1; grid-row: 1; margin: 0 0 4px; }
 #dlgPick > p { grid-column: 1; grid-row: 2; margin: 0; }
 #dlgPick > #pkBtns { grid-column: 2; grid-row: 1 / span 2; margin: 0; align-self: center; flex-wrap: nowrap; }
+#dlgPick.many[open] { grid-template-columns: 1fr; max-width: 760px; }
+#dlgPick.many > #pkBtns { grid-column: 1; grid-row: 3; margin-top: 16px; flex-wrap: wrap; justify-content: flex-end; }
 @media (max-width: 640px) { #dlgPick[open] { grid-template-columns: 1fr; } #dlgPick > #pkBtns { grid-column: 1; grid-row: 3; margin-top: 14px; } }
 #dlgPick .pkck { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 15px; color: var(--text); cursor: pointer; }
 #dlgPick .pkck input { width: 24px; height: 24px; accent-color: var(--accent); }
@@ -3847,6 +3849,7 @@ async function rememberPath(key, h, d, path) {
     if (d && path) return void await idb.put('p:' + key, { d, path });
     for (const x of [await idb.get('dir:open').catch(() => null), await idb.get('dir:save').catch(() => null), ...((await idb.get('dir:hist').catch(() => null)) || [])]) {
       if (!x) continue; let r = null; try { r = await x.resolve(h); } catch {}
+      if (!r || !r.length) try { if (await x.queryPermission({ mode: 'read' }) === 'granted') { const f = await (await x.getFileHandle(h.name)).getFile(); if (fileKey(f) === key) r = [h.name]; } } catch {}
       if (r && r.length) return void await idb.put('p:' + key, { d: x, path: r });
     }
   } catch {}
@@ -3891,6 +3894,25 @@ function addRestored(got) {
   renderPlaylist(); if (cur < 0 && tracks.length) openTrack(0);
   saveSession();
 }
+// v289: на Android handle файлу з вікна вибору не «знаходиться» в папці (resolve не працює) — файли шукаються в обраній папці
+// за назвою й розміром (з вкладеними папками, до 3 рівнів); знайдені запам'ятовуються з папкою — далі дозвіл раз на папку.
+// По одному Android питає лише якщо натиснути «По одному»
+async function findInDir(d, items) {
+  const want = new Map(items.map(it => [it.key.slice(PREFIX.length).replace(/\|\d+$/, ''), []]));
+  for (const it of items) want.get(it.key.slice(PREFIX.length).replace(/\|\d+$/, '')).push(it);
+  const found = []; let seen = 0;
+  const walk = async (h, path, depth) => {
+    for await (const e of h.values()) {
+      if (++seen > 20000 || found.length === items.length) return;
+      if (e.kind === 'directory') { if (depth < 3 && !e.name.startsWith('.')) await walk(e, [...path, e.name], depth + 1); continue; }
+      const its = want.get(e.name); if (!its) continue;
+      let f = null; try { f = await e.getFile(); } catch { continue; }
+      const it = its.find(x => x.key === fileKey(f) && !found.some(g => g.it === x)); if (it) found.push({ it, f, p: { d, path: [...path, e.name] } });
+    }
+  };
+  try { await walk(d, [], 0); } catch {}
+  return found;
+}
 async function askReopen() {
   if (!needPerm.length) return;
   const groups = [], loose = [];
@@ -3900,10 +3922,11 @@ async function askReopen() {
     if (!g) groups.push(g = { d: it.p.d, items: [] }); g.items.push(it);
   }
   const n = needPerm.length, nw = k => k + ' ' + (k % 10 === 1 && k % 100 !== 11 ? 'файл' : k % 10 >= 2 && k % 10 <= 4 && (k % 100 < 12 || k % 100 > 14) ? 'файли' : 'файлів');
-  let msg = nw(n) + ' зі списку чекають дозволу Android.';
-  if (groups.length) msg += ' ' + (groups.length === 1 ? 'Папка «' + groups[0].d.name + '» — один дозвіл на всю папку.' : 'Папки (' + groups.length + ') — один дозвіл на кожну.');
-  if (loose.length) msg += ' ' + (loose.length > 1 && window.showDirectoryPicker ? nw(loose.length) + ' без відомої папки: «Обрати їхню папку» — і далі дозвіл питатиметься раз на папку.' : nw(loose.length) + ' — дозвіл на кожен окремо.');
-  const btns = ['Відкрити']; if (loose.length > 1 && window.showDirectoryPicker) btns.push('Обрати їхню папку'); btns.push('Прибрати зі списку');
+  const canDir = !!window.showDirectoryPicker;
+  let msg = nw(n) + ' зі списку: Android просить дозволу відкрити їх знову.';
+  if (groups.length) msg += ' ' + (groups.length === 1 ? 'Папка «' + groups[0].d.name + '» — один дозвіл на всю папку.' : 'Папок ' + groups.length + ' — один дозвіл на кожну.');
+  if (loose.length && canDir) msg += ' ' + (groups.length ? 'Для решти (' + loose.length + ') ' : '') + 'оберіть папку, де лежать файли, — один дозвіл на папку, і далі так завжди.';
+  const btns = canDir && loose.length ? ['Обрати папку', 'По одному', 'Прибрати зі списку'] : ['Відкрити', 'Прибрати зі списку'];
   const c = await pick('Файли з минулого разу', msg, btns);
   const bt = btns[c];
   if (bt === 'Прибрати зі списку') {
@@ -3912,27 +3935,25 @@ async function askReopen() {
     return saveSession();
   }
   if (!bt) return;                           // закрили вікно — файли лишаються в списку
-  const got = [], take = (it, f) => { got.push({ f, key: it.key }); needPerm.splice(needPerm.indexOf(it), 1); };
+  const got = [], take = (it, f) => { got.push({ f, key: it.key }); const i = needPerm.indexOf(it); if (i >= 0) needPerm.splice(i, 1); const j = loose.indexOf(it); if (j >= 0) loose.splice(j, 1); };
   for (const g of groups) {
     let ok = false; try { ok = await g.d.requestPermission({ mode: 'read' }) === 'granted'; } catch {}
-    if (ok) for (const it of g.items) { let f = null; try { f = await fileByPath(it.p, it.key); } catch {} if (f) take(it, f); else if (it.h) loose.push(it); }
+    if (ok) for (const it of g.items) { let f = null; try { f = await fileByPath(it.p, it.key); } catch {} if (f) take(it, f); else loose.push(it); }
   }
-  if (bt === 'Обрати їхню папку') {
-    try {
-      const d = await showDirectoryPicker({ id: 'mp-open', mode: 'read', startIn: loose[0].h });
-      for (const it of loose.slice()) {
-        let r = null; try { r = await d.resolve(it.h); } catch {}
-        if (!r || !r.length) continue;
-        const p = { d, path: r }; let f = null; try { f = await fileByPath(p, it.key); } catch {}
-        if (f) { idb.put('p:' + it.key, p).catch(() => {}); take(it, f); loose.splice(loose.indexOf(it), 1); }
-      }
-      const hist = (await idb.get('dir:hist').catch(() => null)) || [];
-      if (!(await Promise.all(hist.map(x => sameDir(x, d)))).some(Boolean)) idb.put('dir:hist', [d, ...hist].slice(0, 8)).catch(() => {});
-    } catch {}
-  }
-  for (const it of loose) {
-    if (!needPerm.includes(it)) continue;
-    try { if (await it.h.requestPermission({ mode: 'read' }) === 'granted') { take(it, await it.h.getFile()); continue; } } catch {}
+  if (bt === 'Обрати папку') {
+    while (loose.length) {
+      let d = null;
+      try { d = await showDirectoryPicker({ id: 'mp-open', mode: 'read' }); } catch { break; }
+      const fnd = await findInDir(d, loose.slice());
+      for (const x of fnd) { idb.put('p:' + x.it.key, x.p).catch(() => {}); take(x.it, x.f); }
+      if (fnd.length) { const hist = (await idb.get('dir:hist').catch(() => null)) || []; if (!(await Promise.all(hist.map(x => sameDir(x, d)))).some(Boolean)) idb.put('dir:hist', [d, ...hist].slice(0, 8)).catch(() => {}); }
+      if (!loose.length) break;
+      addRestored(got.splice(0));
+      const c2 = await pick('Ще ' + nw(loose.length), (fnd.length ? 'Відкрито ' + nw(fnd.length) + '. ' : 'У папці «' + d.name + '» цих файлів немає. ') + 'Решта — в іншій папці?', ['Обрати ще папку', 'Пізніше']);
+      if (c2 !== 0) break;
+    }
+  } else if (bt === 'По одному' || bt === 'Відкрити') {
+    for (const it of loose.slice()) { try { if (await it.h.requestPermission({ mode: 'read' }) === 'granted') take(it, await it.h.getFile()); } catch {} }
   }
   addRestored(got);
   if (needPerm.length) toast('Не відкрито ' + nw(needPerm.length) + ' — вони лишились у списку, спитаю наступного разу', 6000);
@@ -7486,7 +7507,7 @@ function drawRot(c, img, W, H, rot) {
 // вибір з кількох кнопок (null — закрили)
 function pick(title, text, opts) {
   return new Promise(res => {
-    const d = $('dlgPick'); $('pkTitle').textContent = title; $('pkText').textContent = text || '';
+    const d = $('dlgPick'); d.classList.toggle('many', opts.length > 2); $('pkTitle').textContent = title; $('pkText').textContent = text || '';
     const box = $('pkBtns'); box.innerHTML = '';
     const done = v => { d.close(); res(v); };
     opts.forEach((o, i) => { const b = document.createElement('button'); b.textContent = o; if (i === 0) b.className = 'accent'; b.onclick = () => done(i); box.appendChild(b); });
@@ -7498,7 +7519,7 @@ function pick(title, text, opts) {
 // що вшити у збережене відео — галочки (null — закрили)
 function pickOverlay(items) {
   return new Promise(res => {
-    const d = $('dlgPick'), txt = $('pkText'); $('pkTitle').textContent = 'Зберегти відео'; txt.textContent = 'Що вшити у збережене відео:';
+    const d = $('dlgPick'), txt = $('pkText'); d.classList.remove('many'); $('pkTitle').textContent = 'Зберегти відео'; txt.textContent = 'Що вшити у збережене відео:';
     const cks = items.map(([k, lab, on]) => {
       const l = document.createElement('label'); l.className = 'pkck';
       const c = document.createElement('input'); c.type = 'checkbox'; c.checked = on; l.append(c, document.createTextNode(lab)); txt.appendChild(l);
@@ -7945,7 +7966,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v288';
+const APP_VER = 'v289';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
