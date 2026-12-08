@@ -3818,57 +3818,123 @@ const idb = (() => {
     get: key => tx('readonly', st => st.get(key)),
   };
 })();
+// v287: файли, що чекають дозволу Android (`pendKeys`), лишаються в списку, доки їх не відкрито чи не прибрано вручну;
+// порядок — як був (`sesOrder`)
+const pendKeys = []; let sesOrder = [];
 function saveSession() {
-  setSetting(FEAT.session, { keys: tracks.map(t => t.key), cur: cur >= 0 ? tracks[cur].key : null });
+  const ks = tracks.map(t => t.key); for (const k of pendKeys) if (!ks.includes(k)) ks.push(k);
+  const ix = k => { const i = sesOrder.indexOf(k); return i < 0 ? 1e9 : i; };
+  if (sesOrder.length) ks.sort((x, y) => ix(x) - ix(y) || 0);
+  sesOrder = ks.slice();
+  setSetting(FEAT.session, { keys: ks, cur: cur >= 0 ? tracks[cur].key : null });
+}
+// v287: файл за шляхом у папці (`p:<ключ>` = {d — папка, path — назви}): дозвіл питається один раз на папку, а не на кожен файл
+async function fileByPath(p, key) {
+  let h = p.d; for (const n of p.path.slice(0, -1)) h = await h.getDirectoryHandle(n);
+  const f = await (await h.getFileHandle(p.path[p.path.length - 1])).getFile();
+  return fileKey(f) === key ? f : null;
+}
+async function rememberPath(key, h, d, path) {
+  try {
+    if (d && path) return void await idb.put('p:' + key, { d, path });
+    for (const x of [await idb.get('dir:open').catch(() => null), await idb.get('dir:save').catch(() => null), ...((await idb.get('dir:hist').catch(() => null)) || [])]) {
+      if (!x) continue; let r = null; try { r = await x.resolve(h); } catch {}
+      if (r && r.length) return void await idb.put('p:' + key, { d: x, path: r });
+    }
+  } catch {}
 }
 async function restoreSession() {
   const ses = getSetting(FEAT.session, null);
   if (!ses || !ses.keys || !ses.keys.length) return;
+  sesOrder = ses.keys.slice();
   for (const key of ses.keys) {
     const sub = SUBS && subOf(key);
-    if (sub) { const p = tracks.find(t => t.key === sub.parent); if (p) tracks.push(mkSub(p, sub.start, sub.end)); continue; }
+    if (sub) { const p = tracks.find(t => t.key === sub.parent); if (p) tracks.push(mkSub(p, sub.start, sub.end)); else if (pendKeys.includes(sub.parent)) pendKeys.push(key); continue; }
     let f = null;
     try { f = await idb.get(key); } catch {}
     if (!f) {                                // v244: копії немає — відкриваємо за handle з вікна Android
-      const h = await idb.get('h:' + key).catch(() => null);
-      if (h) {
-        try { if (await h.queryPermission({ mode: 'read' }) === 'granted') f = await h.getFile(); } catch {}
-        if (!f) { needPerm.push({ key, h }); continue; }   // дозвіл попросимо дотиком (див. нижче)
-      }
+      const h = await idb.get('h:' + key).catch(() => null), p = await idb.get('p:' + key).catch(() => null);
+      if (p) try { if (await p.d.queryPermission({ mode: 'read' }) === 'granted') f = await fileByPath(p, key); } catch {}
+      if (!f && h) try { if (await h.queryPermission({ mode: 'read' }) === 'granted') f = await h.getFile(); } catch {}
+      if (!f && (h || p)) { needPerm.push({ key, h, p }); pendKeys.push(key); continue; }   // дозвіл попросимо дотиком (див. нижче)
     }
     if (f) tracks.push({ file: f, url: URL.createObjectURL(f), key });
   }
   const i = tracks.findIndex(t => t.key === ses.cur);
   if (tracks.length) openTrack(i >= 0 ? i : 0); else renderAll();
-  if (needPerm.length) askReopen();
-  else if (tracks.length < ses.keys.length) toast('Частину файлів не вдалося відновити — додайте їх знову', 6000);
-  if (!needPerm.length) saveSession();       // з невідкритими (чекають дозволу) список не переписуємо — інакше вони зникли б
-}
-// v244: Android не дав відкрити файли за handle без дотику — одна кнопка «Відкрити знову» для всіх
-const needPerm = [];
-async function askReopen() {
-  const n = needPerm.length;
-  const c = await pick('Файли з минулого разу', n + ' ' + (n === 1 ? 'файл' : n < 5 ? 'файли' : 'файлів') + ' зі списку: Android просить дозволу відкрити ' + (n === 1 ? 'його' : 'їх') + ' знову', ['Відкрити']);
-  const left = [];
-  if (c === 0) {
-    const got = [];
-    for (const it of needPerm.splice(0)) {
-      try {
-        if (await it.h.requestPermission({ mode: 'read' }) === 'granted') { const f = await it.h.getFile(); got.push({ f, key: it.key }); continue; }
-      } catch {}
-      left.push(it);
-    }
-    for (const g of got) if (!tracks.some(t => t.key === g.key)) tracks.push({ file: g.f, url: URL.createObjectURL(g.f), key: g.key });
-    renderPlaylist(); if (cur < 0 && tracks.length) openTrack(0);
-    if (left.length) toast('Не вдалося відкрити ' + left.length + ' — додайте їх через «+»', 5000);
-  } else needPerm.splice(0);
+  if (tracks.length + pendKeys.length < ses.keys.length) toast('Частину файлів не вдалося відновити — додайте їх знову', 6000);
   saveSession();
+  if (needPerm.length) askReopen();
+}
+// v244/v287: Android не дає відкрити файли без дотику; дозвіл — один на папку (файли з відомою папкою),
+// інші — «Обрати їхню папку» (вікно Android відкривається там, де лежить перший) або по одному.
+// Закрили вікно / не дозволили — файли лишаються в списку й питаються наступного разу
+const needPerm = [];
+function addRestored(got) {
+  const curT = tracks[cur];
+  for (const g of got) {
+    const pi = pendKeys.indexOf(g.key); if (pi >= 0) pendKeys.splice(pi, 1);
+    if (!tracks.some(t => t.key === g.key)) tracks.push({ file: g.f, url: URL.createObjectURL(g.f), key: g.key });
+    if (SUBS) for (const k of pendKeys.slice()) { const sb = subOf(k); if (sb && sb.parent === g.key) { const p = tracks.find(t => t.key === g.key); tracks.push(mkSub(p, sb.start, sb.end)); pendKeys.splice(pendKeys.indexOf(k), 1); } }
+  }
+  const ix = k => { const i = sesOrder.indexOf(k); return i < 0 ? 1e9 : i; };
+  tracks.sort((x, y) => ix(x.key) - ix(y.key));
+  if (curT) cur = tracks.indexOf(curT);
+  renderPlaylist(); if (cur < 0 && tracks.length) openTrack(0);
+  saveSession();
+}
+async function askReopen() {
+  if (!needPerm.length) return;
+  const groups = [], loose = [];
+  for (const it of needPerm) {
+    if (!it.p) { loose.push(it); continue; }
+    let g = null; for (const x of groups) if (await sameDir(x.d, it.p.d)) { g = x; break; }
+    if (!g) groups.push(g = { d: it.p.d, items: [] }); g.items.push(it);
+  }
+  const n = needPerm.length, nw = k => k + ' ' + (k % 10 === 1 && k % 100 !== 11 ? 'файл' : k % 10 >= 2 && k % 10 <= 4 && (k % 100 < 12 || k % 100 > 14) ? 'файли' : 'файлів');
+  let msg = nw(n) + ' зі списку чекають дозволу Android.';
+  if (groups.length) msg += ' ' + (groups.length === 1 ? 'Папка «' + groups[0].d.name + '» — один дозвіл на всю папку.' : 'Папки (' + groups.length + ') — один дозвіл на кожну.');
+  if (loose.length) msg += ' ' + (loose.length > 1 && window.showDirectoryPicker ? nw(loose.length) + ' без відомої папки: «Обрати їхню папку» — і далі дозвіл питатиметься раз на папку.' : nw(loose.length) + ' — дозвіл на кожен окремо.');
+  const btns = ['Відкрити']; if (loose.length > 1 && window.showDirectoryPicker) btns.push('Обрати їхню папку'); btns.push('Прибрати зі списку');
+  const c = await pick('Файли з минулого разу', msg, btns);
+  const bt = btns[c];
+  if (bt === 'Прибрати зі списку') {
+    const ks = new Set(needPerm.splice(0).map(it => it.key));
+    for (const k of pendKeys.slice()) { const sb = SUBS && subOf(k); if (ks.has(k) || (sb && ks.has(sb.parent))) pendKeys.splice(pendKeys.indexOf(k), 1); }
+    return saveSession();
+  }
+  if (!bt) return;                           // закрили вікно — файли лишаються в списку
+  const got = [], take = (it, f) => { got.push({ f, key: it.key }); needPerm.splice(needPerm.indexOf(it), 1); };
+  for (const g of groups) {
+    let ok = false; try { ok = await g.d.requestPermission({ mode: 'read' }) === 'granted'; } catch {}
+    if (ok) for (const it of g.items) { let f = null; try { f = await fileByPath(it.p, it.key); } catch {} if (f) take(it, f); else if (it.h) loose.push(it); }
+  }
+  if (bt === 'Обрати їхню папку') {
+    try {
+      const d = await showDirectoryPicker({ id: 'mp-open', mode: 'read', startIn: loose[0].h });
+      for (const it of loose.slice()) {
+        let r = null; try { r = await d.resolve(it.h); } catch {}
+        if (!r || !r.length) continue;
+        const p = { d, path: r }; let f = null; try { f = await fileByPath(p, it.key); } catch {}
+        if (f) { idb.put('p:' + it.key, p).catch(() => {}); take(it, f); loose.splice(loose.indexOf(it), 1); }
+      }
+      const hist = (await idb.get('dir:hist').catch(() => null)) || [];
+      if (!(await Promise.all(hist.map(x => sameDir(x, d)))).some(Boolean)) idb.put('dir:hist', [d, ...hist].slice(0, 8)).catch(() => {});
+    } catch {}
+  }
+  for (const it of loose) {
+    if (!needPerm.includes(it)) continue;
+    try { if (await it.h.requestPermission({ mode: 'read' }) === 'granted') { take(it, await it.h.getFile()); continue; } } catch {}
+  }
+  addRestored(got);
+  if (needPerm.length) toast('Не відкрито ' + nw(needPerm.length) + ' — вони лишились у списку, спитаю наступного разу', 6000);
 }
 // v244: разом з файлом — і його handle з вікна Android (якщо є): handle крихітний, тож запам'ятовується завжди,
 // навіть коли на копію файлу в IndexedDB забракло місця (на телефоні великі записи туди не влазили — список «обнулявся»)
-function addFiles(files, handles) {
+function addFiles(files, handles, dirOf) {
   const first = tracks.length;
-  [...files].forEach((f, i) => { const h = handles && handles[i]; if (h) idb.put('h:' + fileKey(f), h).catch(() => {}); });
+  [...files].forEach((f, i) => { const h = handles && handles[i], k = fileKey(f); if (h) { idb.put('h:' + k, h).catch(() => {}); rememberPath(k, h, dirOf && dirOf.d, dirOf && [...dirOf.path, h.name]); }
+    const pi = pendKeys.indexOf(k); if (pi >= 0) { pendKeys.splice(pi, 1); const j = needPerm.findIndex(it => it.key === k); if (j >= 0) needPerm.splice(j, 1); } });
   for (const f of files) {
     if (!/^(audio|video)\//.test(f.type) && !/\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|amr|3gp|webm|mp4|wma)$/i.test(f.name)) continue;
     if (tracks.some(t => t.key === fileKey(f))) continue;
@@ -3943,7 +4009,7 @@ function removeTrack(i) {
     const t = tracks[i], curT = tracks[cur];
     // файл забирає з собою й свої обрізані шматки; шматок — лише себе (файл лишається)
     const gone = t.parent ? [t] : tracks.filter(x => x === t || x.parent === t.key);
-    if (!t.parent) { URL.revokeObjectURL(t.url); idb.del(t.key).catch(() => {}); idb.del('h:' + t.key).catch(() => {}); }
+    if (!t.parent) { URL.revokeObjectURL(t.url); idb.del(t.key).catch(() => {}); idb.del('h:' + t.key).catch(() => {}); idb.del('p:' + t.key).catch(() => {}); }
     for (const x of gone) {
       Slicer.cache.delete(x.key);
       if (x.parent) try { localStorage.removeItem(x.key); } catch {}
@@ -4055,7 +4121,7 @@ async function showFolder(dir, path) {
     if (!sel.size) return toast('Відмітьте файли');
     d.close();
     const hs = [...sel].sort((a, b) => a - b).map(i => files[i]);
-    addFiles(await Promise.all(hs.map(h => h.getFile())), hs);
+    addFiles(await Promise.all(hs.map(h => h.getFile())), hs, { d: dir, path: path.map(p => p.name) });
   };
   $('dfCancel').onclick = () => d.close();
   $('dfOther').onclick = () => { d.close(); sysPick(); };
@@ -5641,8 +5707,9 @@ const AI = (() => {
           if (best > Math.max(0.45, 0.6 * good)) {
             if (!fol.re) { rvx = 0.7 * rvx + 0.3 * (bx - gx); rvy = 0.7 * rvy + 0.3 * (by - gy); }
             cx = bx; cy = by; w = pw * (1 + (bs - 1) * 0.5); h = ph * (1 + (bs - 1) * 0.5); lost = 0;
-            if (best > 0.88 * good) good = 0.9 * good + 0.1 * best;
-            if (best > Math.max(0.6, 0.88 * good)) { grab(P1, cx, cy, w, h, tmp); for (let i = 0; i < N; i++) T[i] = 0.8 * T[i] + 0.1 * tmp[i] + 0.1 * T0[i]; }
+            good = 0.9 * good + 0.1 * Math.max(best, 0.8 * good);
+            // зразок іде за зміною вигляду (ракурс, яскравість); після пошуку по кадру — обережніше
+            if (best > Math.max(0.55, 0.8 * good)) { grab(P1, cx, cy, w, h, tmp); const a = fol.re ? 0.05 : 0.2; for (let i = 0; i < N; i++) T[i] = (1 - a) * T[i] + a * tmp[i]; }
           } else { cx = px; cy = py; w = pw; h = ph; lost++; }        // ціль закрита / не видно — за прогнозом
           return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
         };
@@ -7658,7 +7725,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v286';
+const APP_VER = 'v287';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
