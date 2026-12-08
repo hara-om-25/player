@@ -691,7 +691,7 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 /* відеоредактор: шестерня в шапці й вікно налаштувань */
 #btnSet { display: none; flex: none; width: 40px; height: 34px; padding: 4px; background: none; border: 0; color: var(--accent); }
 body.f-edit #btnSet { display: inline-block; }
-#btnAI { display: none; flex: none; width: 40px; height: 34px; padding: 0; background: none; border: 0; font-size: 22px; line-height: 1; }
+#btnAI { display: none; flex: none; padding: 0; line-height: 1; margin-left: 4px; }  /* у шапці «Мітки» праворуч від 🖌 (v282) */
 body.f-ai #btnAI { display: inline-block; }
 #dlgAI { width: min(480px, calc(100vw - 32px)); }
 #dlgAI .srow { display: flex; align-items: center; gap: 10px; margin-top: 10px; cursor: pointer; font-size: 14px; }
@@ -998,7 +998,6 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
   <input type="file" id="restoreInput" accept=".json,application/json" hidden>
   <button id="btnText" class="hbtn" title="Обрані слова — текст, зібраний «+» з нотаток міток усіх файлів">ОБРАНІ СЛОВА</button>
   <button id="btnInstall" class="accent" title="Встановити як окремий застосунок">Встановити</button>
-  <button id="btnAI" title="Обробка: стабілізація й об’єкти">🎯</button>
   <button id="btnSet" title="Налаштування"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M10.3 2.5h3.4l.5 2.6 1.9.8 2.2-1.5 2.4 2.4-1.5 2.2.8 1.9 2.6.5v3.4l-2.6.5-.8 1.9 1.5 2.2-2.4 2.4-2.2-1.5-1.9.8-.5 2.6h-3.4l-.5-2.6-1.9-.8-2.2 1.5-2.4-2.4 1.5-2.2-.8-1.9-2.6-.5v-3.4l2.6-.5.8-1.9-1.5-2.2 2.4-2.4 2.2 1.5 1.9-.8z"/><circle cx="12" cy="12" r="3.4"/></svg></button>
   <button class="ver" id="ver" title="Скопіювати посилання на плеєр"></button>
   </div>
@@ -1066,7 +1065,7 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
     </div>
     <div class="sec">
       <h2>
-        <i class="l"></i><span>Мітки</span><i class="r"><button id="btnDelMark" class="hsq accent" title="Видалити обрану мітку">🗑</button><button id="btnRen" class="hsq accent" title="Перейменувати обрану мітку">✎</button><button id="btnDraw" class="hsq accent" title="Малюнок на обраній мітці"><svg class="easel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8C6.6 2.8 2.5 6.9 2.5 12s4.1 9.2 9.3 9.2c1.2 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.3-.3-.3-.5-.8-.5-1.3 0-1 .8-1.8 1.9-1.8h2.2c2.6 0 4.6-2 4.6-4.5 0-4.3-4.2-7.7-9.5-7.7z"/><circle cx="7.3" cy="11" r="1.4" fill="currentColor" stroke="none"/><circle cx="9.6" cy="7.1" r="1.4" fill="currentColor" stroke="none"/><circle cx="14.4" cy="7.1" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.3" cy="10.6" r="1.4" fill="currentColor" stroke="none"/></svg></button></i>
+        <i class="l"></i><span>Мітки</span><i class="r"><button id="btnDelMark" class="hsq accent" title="Видалити обрану мітку">🗑</button><button id="btnRen" class="hsq accent" title="Перейменувати обрану мітку">✎</button><button id="btnDraw" class="hsq accent" title="Малюнок на обраній мітці"><svg class="easel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8C6.6 2.8 2.5 6.9 2.5 12s4.1 9.2 9.3 9.2c1.2 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.3-.3-.3-.5-.8-.5-1.3 0-1 .8-1.8 1.9-1.8h2.2c2.6 0 4.6-2 4.6-4.5 0-4.3-4.2-7.7-9.5-7.7z"/><circle cx="7.3" cy="11" r="1.4" fill="currentColor" stroke="none"/><circle cx="9.6" cy="7.1" r="1.4" fill="currentColor" stroke="none"/><circle cx="14.4" cy="7.1" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.3" cy="10.6" r="1.4" fill="currentColor" stroke="none"/></svg></button><button id="btnAI" class="hsq accent" title="Виділення цілі й стабілізація">🎯</button></i>
       </h2>
       <div class="list" id="markList"></div>
     </div>
@@ -7421,7 +7420,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v281';
+const APP_VER = 'v282';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
