@@ -274,6 +274,8 @@ body.drawing header, body.drawing .panel.side, body.drawing .footer, body.drawin
 .item .col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .item .col .name { flex: none; }
 .item .meta { color: var(--dim); font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.item.pend { opacity: .5; }
+.item.pend .name small.tm { display: block; font-size: 12px; color: var(--dim); margin-top: 2px; }
 .item.sub .name small.tm { display: block; font-size: 13px; color: var(--dim); margin-top: 2px; }   /* v234 */
 .item .badge { font-size: 14px; color: var(--star); white-space: nowrap; }
 .item .acts { display: flex; gap: 4px; flex: none; }
@@ -3875,7 +3877,7 @@ async function restoreSession() {
   if (tracks.length) openTrack(i >= 0 ? i : 0); else renderAll();
   if (tracks.length + pendKeys.length < ses.keys.length) toast('Частину файлів не вдалося відновити — додайте їх знову', 6000);
   saveSession();
-  if (needPerm.length) askReopen();
+  if (needPerm.length) renderPlaylist();     // v291: без вікна — сірі рядки в списку, дозвіл — дотиком по файлу
 }
 // v244/v287: Android не дає відкрити файли без дотику; дозвіл — один на папку (файли з відомою папкою),
 // інші — «Обрати їхню папку» (вікно Android відкривається там, де лежить перший) або по одному.
@@ -4006,7 +4008,7 @@ function addSub(t, e) {                    // повертає індекс ря
 const subMarkName = (d, e) => { const m = d && d.marks && d.marks.find(x => Math.abs(x.t - e) < 0.05); return m && m.name ? m.name : ''; };   // v234
 function renderPlaylist() {
   const el = $('playlist');
-  if (!tracks.length) {
+  if (!tracks.length && !needPerm.length) {
     el.innerHTML = '<div class="empty">Натисніть «+» або перетягніть сюди аудіофайли.<br><br>Мітки та фрагменти запам\'ятовуються для кожного файлу.</div>';
     return;
   }
@@ -4031,7 +4033,35 @@ function renderPlaylist() {
       <span class="name" title="${esc(t.file.name)}">${isVideo(t) && !FEAT.vslider ? '🎬 ' : ''}${esc(t.file.name)}</span>
       <span class="badge">${badge}</span>
     </div>`;
-  }).join('');
+  }).join('')
+    // v291: файли з минулого разу, на які Android ще не дав дозволу — сірі; дотик — дозвіл (раз на папку) і відкрити
+    + needPerm.map(it => `<div class="item pend" data-pk="${esc(it.key)}">
+      <span class="num">${++num}</span>
+      <span class="name">${esc(it.key.slice(PREFIX.length).replace(/\|\d+$/, ''))}<small class="tm">торкніться, щоб відкрити</small></span>
+    </div>`).join('');
+}
+// v291: без жодних вікон — дозвіл питається, лише коли торкнешся сірого файлу; папка відома — один дозвіл на всю папку
+async function openPending(key) {
+  const it = needPerm.find(x => x.key === key); if (!it) return;
+  const got = [], take = (x, f) => { got.push({ f, key: x.key }); const i = needPerm.indexOf(x); if (i >= 0) needPerm.splice(i, 1); };
+  if (it.p) {
+    let ok = false; try { ok = await it.p.d.requestPermission({ mode: 'read' }) === 'granted'; } catch {}
+    if (ok) for (const x of needPerm.slice()) if (x.p && await sameDir(x.p.d, it.p.d)) { let f = null; try { f = await fileByPath(x.p, x.key); } catch {} if (f) take(x, f); }
+  }
+  if (needPerm.includes(it) && it.h) {
+    try { if (await it.h.requestPermission({ mode: 'read' }) === 'granted') take(it, await it.h.getFile()); } catch {}
+    // файл без відомої папки відкрито — шукаємо його папку серед уже дозволених, щоб наступного разу був один дозвіл на папку
+    if (!needPerm.includes(it)) rememberPath(key, it.h);
+  }
+  if (!got.length) return toast('Android не дав відкрити файл — додайте його знову через «+»', 4000);
+  addRestored(got);
+  const i = tracks.findIndex(t => t.key === key); if (i >= 0) openTrack(i);
+}
+function dropPending(key) {
+  const i = needPerm.findIndex(x => x.key === key); if (i >= 0) needPerm.splice(i, 1);
+  for (const k of pendKeys.slice()) { const sb = SUBS && subOf(k); if (k === key || (sb && sb.parent === key)) pendKeys.splice(pendKeys.indexOf(k), 1); }
+  idb.del('h:' + key).catch(() => {}); idb.del('p:' + key).catch(() => {});
+  saveSession(); renderPlaylist();
 }
 function removeTrack(i) {
     save();
@@ -4057,6 +4087,7 @@ $('playlist').addEventListener('click', e => {
   const tg = e.target.closest('[data-tog]');
   if (tg) { const t = tracks[+tg.dataset.tog]; t.closed = !t.closed; return renderPlaylist(); }
   const it = e.target.closest('.item');
+  if (it && it.dataset.pk) return openPending(it.dataset.pk);
   if (it) openTrack(+it.dataset.i);   // v266/v267: вибраний у списку файл не грає сам — у всіх трьох (рішення користувача)
 });
 
@@ -5786,7 +5817,7 @@ const AI = (() => {
             if (as < 1e-3) break;
             const nx = ax / as, ny = ay / as, d = Math.hypot(nx - x, ny - y); x = nx; y = ny; if (d < 0.3) break;
           }
-          const lim = 0.6 * Math.max(ww, hh), dd = Math.hypot(x - x0, y - y0);
+          const lim = 0.3 * Math.max(ww, hh), dd = Math.hypot(x - x0, y - y0);
           if (dd > lim) { x = x0 + (x - x0) * lim / dd; y = y0 + (y - y0) * lim / dd; }
           return [x + ox, y + oy];
         };
@@ -5814,13 +5845,14 @@ const AI = (() => {
           fol.re = false;
           if (best < Math.max(0.5, 0.82 * good)) {
             // ривок камери / перешкода: поруч цілі немає — шукаємо зразок по всьому кадру (грубо, потім уточнюємо)
-            let gb = -2, gx0 = 0, gy0 = 0, gsc = 1; const st = Math.max(2, Math.min(pw, ph) / 3);
+            // v291: не по всьому кадру (стрибало на схожі теплі плями в іншому кінці екрана) — лише поруч прогнозу, до 3 розмірів цілі
+            let gb = -2, gx0 = 0, gy0 = 0, gsc = 1; const st = Math.max(2, Math.min(pw, ph) / 3), GR = 3 * Math.max(pw, ph);
             for (const sc of [0.9, 1, 1.1]) { const ww = pw * sc, hh = ph * sc;
-              for (let y = hh / 2; y <= sh - hh / 2; y += st) for (let x = ww / 2; x <= sw - ww / 2; x += st) { const v = ncc(P1, x, y, ww, hh); if (v > gb) { gb = v; gx0 = x; gy0 = y; gsc = sc; } } }
+              for (let y = Math.max(hh / 2, py - GR); y <= Math.min(sh - hh / 2, py + GR); y += st) for (let x = Math.max(ww / 2, px - GR); x <= Math.min(sw - ww / 2, px + GR); x += st) { const v = ncc(P1, x, y, ww, hh); if (v > gb) { gb = v; gx0 = x; gy0 = y; gsc = sc; } } }
             if (gb > 0.5) {
               let g = st / 2, ox = gx0, oy = gy0, b = gb; const ww = pw * gsc, hh = ph * gsc;
               while (g >= 0.4) { let x0 = ox, y0 = oy; for (let dy = -2 * g; dy <= 2 * g + 1e-6; dy += g) for (let dx = -2 * g; dx <= 2 * g + 1e-6; dx += g) { const v = ncc(P1, ox + dx, oy + dy, ww, hh); if (v > b) { b = v; x0 = ox + dx; y0 = oy + dy; } } ox = x0; oy = y0; g /= 2; }
-              if (b > Math.max(0.6, best + 0.05)) { best = b; bx = ox; by = oy; bs = gsc; fol.re = true; rvx = rvy = 0; }
+              if (b > Math.max(0.7, 0.85 * good, best + 0.1)) { best = b; bx = ox; by = oy; bs = gsc; fol.re = true; rvx = rvy = 0; }
             }
           }
           if (best > Math.max(0.45, 0.6 * good)) {
@@ -5830,7 +5862,7 @@ const AI = (() => {
             if (best > 0.8 * good) good = 0.9 * good + 0.1 * best;     // поганий збіг «звичайний рівень» не знижує — інакше після ривка приймається хибна пляма
             // зразок іде за зміною вигляду (ракурс, яскравість); після пошуку по кадру — обережніше
             if (best > Math.max(0.55, 0.8 * good)) { grab(P1, cx, cy, w, h, tmp); const a = fol.re ? 0.05 : 0.2; for (let i = 0; i < N; i++) T[i] = (1 - a) * T[i] + a * tmp[i]; weigh(); if (!fol.re) model(P1, cx, cy, w, h, 0.1); }
-          } else { cx = px; cy = py; w = pw; h = ph; lost++; if (lrOk) [cx, cy] = mshift(P1, cx, cy, w, h); }        // ціль закрита / не видно — за прогнозом
+          } else { cx = gx + rvx * 0.5; cy = gy + rvy * 0.5; w = pw; h = ph; lost++; rvx *= 0.5; rvy *= 0.5; }   // v291: не видно — стоїть із землею, власна швидкість гасне (раніше «тікав» за край)        // ціль закрита / не видно — за прогнозом
           fol.lost = lost;
           return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
         };
@@ -5927,6 +5959,12 @@ const AI = (() => {
           }
           const keep = (o.draft ? [] : o.b).filter(r => !ranges.some(([a, b]) => r[0] >= a - 1e-3 && r[0] <= b + 1e-3));
           nb = keep.concat(nb).sort((p, q) => p[0] - q[0]).filter((r, i, A) => !i || r[0] - A[i - 1][0] > 1e-3);
+          // v291: згладжування — медіана з 5 кадрів (поодинокі стрибки геть), потім середнє з 3; опорні кадри не чіпаємо
+          { const anT = o._an.map(a => a[0]), isA = tt => anT.some(x => Math.abs(x - tt) < 0.03), cs = nb.map(r => [(r[1] + r[3]) / 2, (r[2] + r[4]) / 2, r[3] - r[1], r[4] - r[2]]);
+            const md = (k, i) => { const v = []; for (let j = i - 2; j <= i + 2; j++) if (j >= 0 && j < cs.length && Math.abs(nb[j][0] - nb[i][0]) < 0.2) v.push(cs[j][k]); v.sort((a, b) => a - b); return v[v.length >> 1]; };
+            const m1 = cs.map((_, i) => [0, 1, 2, 3].map(k => md(k, i)));
+            const m2 = m1.map((c, i) => c.map((v, k) => { let a = v, n = 1; for (const j of [i - 1, i + 1]) if (j >= 0 && j < m1.length && Math.abs(nb[j][0] - nb[i][0]) < 0.12) { a += m1[j][k]; n++; } return a / n; }));
+            nb = nb.map((r, i) => isA(r[0]) ? r : [r[0], ...[m2[i][0] - m2[i][2] / 2, m2[i][1] - m2[i][3] / 2, m2[i][0] + m2[i][2] / 2, m2[i][1] + m2[i][3] / 2].map(v => +v.toFixed(1))]); }
           o.b = nb; o.an = o._an; o.t0 = o._an[0][0]; o.k = []; delete o._an; delete o.draft; delete o.dirty; o.m = [];
         }
         resKey = rk(t); ver++;
@@ -7065,7 +7103,7 @@ function swipeDelete(list, onDelete) {
     if (Math.abs(dx) > w * 0.4) {
       it.style.transition = 'transform .18s ease-in, opacity .18s'; it.style.transform = `translateX(${Math.sign(dx) * innerWidth}px)`; it.style.opacity = 0;
       trashSound();
-      setTimeout(() => onDelete(+it.dataset.i), 180);
+      setTimeout(() => onDelete(+it.dataset.i, it), 180);
     } else { it.style.transition = 'transform .2s, opacity .2s'; it.style.transform = ''; it.style.opacity = ''; setTimeout(() => { it.style.transition = ''; }, 220); }
     // клік, що йде слідом за свайпом, не повинен відкривати/перемотувати
     const stop = ev => { ev.stopPropagation(); ev.preventDefault(); };
@@ -7074,7 +7112,7 @@ function swipeDelete(list, onDelete) {
   list.addEventListener('pointerup', end); list.addEventListener('pointercancel', end);
 }
 document.addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea')) e.preventDefault(); });
-swipeDelete($('playlist'), i => removeTrack(i));
+swipeDelete($('playlist'), (i, it) => it.dataset.pk ? dropPending(it.dataset.pk) : removeTrack(i));
 swipeDelete($('markList'), i => { if (data.marks[i] === selMark) selMark = null; data.marks.splice(i, 1); save(); renderMarks(); renderBar(); renderPlaylist(); toast('Мітку видалено'); });
 swipeDelete($('clipList'), i => { data.clips.splice(i, 1); save(); renderClips(); renderBar(); renderPlaylist(); toast('Фрагмент видалено'); });
 
@@ -7981,7 +8019,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v290';
+const APP_VER = 'v291';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
