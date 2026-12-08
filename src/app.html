@@ -1200,7 +1200,7 @@ input, textarea, dialog input, dialog textarea { -webkit-user-select: text; user
 <dialog id="dlgAI">
   <h3>Виділення</h3>
   <p id="aiInfo"></p>
-  <div class="row" style="justify-content:flex-start;margin-top:4px;flex-wrap:wrap"><button class="accent" id="aiMark">✋ Обвести людину</button><button class="accent" id="aiStabRun">Стабілізувати шматок</button></div>
+  <div class="row" style="justify-content:flex-start;margin-top:4px;flex-wrap:wrap"><button class="accent" id="aiMark">✋ Обвести ціль</button><button class="accent" id="aiStabRun">Стабілізувати</button></div>
   <div class="aicols" id="aiCols"><span>Колір виділення:</span></div>
   <div class="aiprog" id="aiProg"></div>
   <div id="aiOpts">
@@ -5754,7 +5754,7 @@ const AI = (() => {
   let picking = false, lasso = null;
   const lc = document.createElement('canvas'); lc.id = 'aiLasso'; box.appendChild(lc);
   const lctx = lc.getContext('2d');
-  const setPick = on => { const was = picking; picking = on; lasso = null; document.body.classList.toggle('aipick', on); lctx.clearRect(0, 0, lc.width, lc.height); if (on || was) say(on ? 'Обведіть людину пальцем' : ''); };
+  const setPick = on => { const was = picking; picking = on; lasso = null; document.body.classList.toggle('aipick', on); lctx.clearRect(0, 0, lc.width, lc.height); if (on || was) say(on ? 'Обведіть ціль пальцем' : ''); };
   const drawLasso = () => {
     const r = box.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1);
     if (lc.width !== Math.round(r.width * d) || lc.height !== Math.round(r.height * d)) { lc.width = Math.round(r.width * d); lc.height = Math.round(r.height * d); }
@@ -5776,7 +5776,7 @@ const AI = (() => {
       const P = L.map(([x, y]) => toFrame(x, y)).map(([x, y]) => [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))]);
       R.markAt({ poly: P }, say);
     } else {
-      setPick(true); toast('Обведіть людину пальцем', 2500);     // дотиком — ненадійно на тепловізорі: потрібен контур
+      setPick(true); toast('Обведіть ціль пальцем', 2500);     // дотиком — ненадійно на тепловізорі: потрібен контур
     }
   };
   box.addEventListener('pointerup', lup, true); box.addEventListener('pointercancel', lup, true);
@@ -5831,13 +5831,13 @@ const AI = (() => {
   const fmtS = x => fmt(Math.max(0, x - T0()));   // час — як на шкалі (від обрізки)
   function renderDlg(focus) {
     const t = tracks[cur], st = T0(), en = T1();
-    $('aiInfo').textContent = t ? 'Шматок: ' + fmtS(st) + ' – ' + fmtS(en) + ' (' + Math.round(en - st) + ' с). Поставте відео на паузу там, де людину видно, натисніть «Обвести людину» й обведіть її пальцем — виділення піде вперед і назад до країв шматка.' : 'Спочатку відкрийте відео';
+    $('aiInfo').textContent = t ? 'Шматок: ' + fmtS(st) + ' – ' + fmtS(en) + ' (' + Math.round(en - st) + ' с). Поставте відео на паузу там, де ціль видно, натисніть «Обвести ціль» і обведіть її пальцем — виділення піде вперед і назад до країв шматка.' : 'Спочатку відкрийте відео';
     $('aiBoxes').checked = opt.boxes; $('aiLabels').checked = opt.labels; $('aiStab').checked = opt.stab;
     const has = R.has();
     $('aiOpts').hidden = !has; $('aiDel').hidden = !has;
     $('aiMark').disabled = busyAI || !t; $('aiStabRun').disabled = busyAI || !t;
     $('aiStabRow').hidden = !(has && res.st && res.st.length);
-    $('aiStabRun').textContent = has && res.st && res.st.length ? 'Стабілізувати заново' : 'Стабілізувати шматок';
+    $('aiStabRun').textContent = has && res.st && res.st.length ? 'Стабілізувати заново' : 'Стабілізувати';
     const cols = $('aiCols'); cols.querySelectorAll('b').forEach(x => x.remove());
     for (const c of COLS) { const s = document.createElement('b'); s.style.background = c; s.className = c === opt.col ? 'on' : ''; s.onclick = () => { opt.col = c; saveOpt(); renderDlg(); }; cols.appendChild(s); }
     if (has && !busyAI) $('aiProg').textContent = 'Виділено: ' + res.objs.length + '. Колір — дотик по номеру. Підпис на відео можна перетягнути пальцем.';
@@ -5869,7 +5869,7 @@ const AI = (() => {
     if (!hasTrack() || !audio.videoWidth) return toast('Спочатку відкрийте відео');
     if (!audio.paused) audio.pause();
     dlg.close(); setPick(true);
-    toast('Обведіть людину пальцем', 3000);
+    toast('Обведіть ціль пальцем', 3000);
   };
   $('btnAI').addEventListener('click', () => setPick(false));
   $('aiBoxes').onchange = () => { opt.boxes = $('aiBoxes').checked; saveOpt(); ver++; };
@@ -7421,7 +7421,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v280';
+const APP_VER = 'v281';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
