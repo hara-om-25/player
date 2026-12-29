@@ -571,6 +571,12 @@ body.f-wave .timeline { gap: 6px; }   /* v171: без зайвих проміж�
   html body.f-vslider .trimrow { position: relative; }
   html body.f-vslider .trimrow:has(#btnUntrim.on) #btnTrim { font-size: 15px !important; padding: 0 6px; }
   html body.f-vslider .trimrow:has(#btnUntrim.on) #btnSaveTrim { width: 54px; font-size: 15px !important; }
+  /* v292: ⏮ ⏭ — у вільних клітинках праворуч від MP4 (над «+5» і над ★), ↺ — під ⏮ (поруч з 10с) */
+  html body.f-vslider .trimrow .fnav { position: absolute; top: 0; bottom: 0; width: calc((100% - 12px) / 3); }
+  html body.f-vslider .trimrow #btnPrevFile { left: calc(100% + 6px); }
+  html body.f-vslider .trimrow #btnNextFile { left: calc(100% + 12px + (100% - 12px) / 3); }
+  html body.f-vslider .trimrow #btnUntrim { top: calc(100% + 6px); bottom: auto; height: 100%; }
+  html body.f-vslider .trimrow #btnSaveTrim, html body.f-vslider .trimrow:has(#btnUntrim.on) #btnSaveTrim { width: calc((100% - 12px) / 3); }
   html body.f-vslider:not(.fs) #btnMark { right: 0; width: calc((100% - 24px) / 5); }
   /* v196: ×1 — на одній висоті з «Обрізати», ★ — з 60с 30с 10с (обидві 44 px) */
   html body.f-vslider .vspeed .vsbox { height: 44px; padding: 0 4px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
@@ -748,6 +754,8 @@ body.aipick #vidbox { cursor: crosshair; outline: 3px dashed var(--accent); outl
 #dlgFiles .df.on .ck::after { content: '✓'; }
 #dlgFiles .df .fn { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #dlgFiles .df .fs { flex: none; color: var(--dim); font-size: 13px; }
+#dlgFiles .df .th { flex: none; width: 96px; height: 54px; border-radius: 6px; background: #000 center / cover no-repeat; }   /* v292: мініатюра */
+#dlgFiles .df .th.no { background: var(--surf2); border: 1px solid #3a3d40; }
 #dlgFiles .df.dir .fn { color: var(--accent2); }
 #dlgFiles .df.dir .ck { border: 0; color: var(--accent); }
 #dlgFiles .df.dir .ck::after { content: '▸'; }
@@ -953,6 +961,10 @@ body.f-vslider .trimrow:has(#btnUntrim.on) #btnSaveTrim { width: 48px; font-size
 body.f-vslider .trimrow #btnUntrim { display: flex; align-items: center; justify-content: center; flex: none; width: 46px; padding: 0; margin: 0;
   background: var(--accent); border: 1px solid var(--accent); border-radius: 9px; color: #111; }
 body.f-vslider .trimrow #btnUntrim:not(.on) { display: none; }   /* v184: без обрізки ↺ немає взагалі */
+body.f-vslider .trimrow .fnav { flex: none; width: 40px; padding: 0; margin: 0; display: flex; align-items: center; justify-content: center;
+  background: var(--bg); border: 1px solid var(--accent); color: var(--accent); border-radius: 9px; }   /* v292: ⏮ ⏭ — на файл назад / вперед */
+body.f-vslider .trimrow .fnav svg { width: 22px; height: 22px; display: block; pointer-events: none; }
+body.fs.f-vslider .trimrow .fnav { opacity: .85; }
 body.f-vslider .trimrow #btnUntrim svg { width: 24px; height: 24px; display: block; pointer-events: none; }
 body.fs.f-vslider .trimrow #btnUntrim { opacity: .7; }
 body.f-vslider #vspeed #btnUntrim svg { width: 26px; height: 26px; display: block; margin: auto; pointer-events: none; }
@@ -4147,6 +4159,43 @@ async function dirAllowedRead(dir) {
     return await dir.requestPermission({ mode: 'read' }) === 'granted';
   } catch { return false; }
 }
+// v292: мініатюри відео у вікні «+» — по одній, кадр на ~10% тривалості (не далі 5 с), кеш у пам'яті на назву|розмір|дату
+const Thumbs = (() => {
+  const cache = new Map(); let gen = 0;
+  const one = f => new Promise(res => {
+    const v = document.createElement('video'), url = URL.createObjectURL(f);
+    let done = false;
+    const fin = r => { if (done) return; done = true; clearTimeout(to); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); res(r); };
+    const to = setTimeout(() => fin(null), 8000);
+    v.muted = true; v.preload = 'metadata'; v.playsInline = true;
+    v.onerror = () => fin(null);
+    v.onloadedmetadata = () => { const d = isFinite(v.duration) ? v.duration : 0; v.currentTime = Math.min(5, d * 0.1) || 0.05; };
+    v.onseeked = () => {
+      try {
+        const W = 160, H = 90, c = document.createElement('canvas'); c.width = W; c.height = H;
+        const g = c.getContext('2d'), vw = v.videoWidth, vh = v.videoHeight; if (!vw) return fin(null);
+        const k = Math.max(W / vw, H / vh), w = vw * k, hh = vh * k;
+        g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.drawImage(v, (W - w) / 2, (H - hh) / 2, w, hh);
+        fin(c.toDataURL('image/jpeg', 0.7));
+      } catch { fin(null); }
+    };
+    v.src = url;
+  });
+  const fill = async (list, files) => {
+    const my = ++gen;
+    for (let i = 0; i < files.length; i++) {
+      if (my !== gen || !list.isConnected) return;
+      const el = list.querySelector(`[data-th="${i}"]`); if (!el) continue;
+      let f; try { f = await files[i].getFile(); } catch { continue; }
+      const key = f.name + '|' + f.size + '|' + f.lastModified;
+      let u = cache.get(key);
+      if (u === undefined) { u = await one(f); cache.set(key, u); }
+      if (my !== gen) return;
+      if (u) el.style.backgroundImage = `url(${u})`; else el.classList.add('no');
+    }
+  };
+  return { fill, stop: () => gen++ };
+})();
 async function showFolder(dir, path) {
   const list = $('dfList'), d = $('dlgFiles');
   $('dfTitle').textContent = [dir.name, ...path.map(p => p.name)].join(' › ');
@@ -4165,9 +4214,10 @@ async function showFolder(dir, path) {
   const sel = new Set();
   list.innerHTML = (path.length ? '<div class="df dir" data-up="1"><span class="ck"></span><span class="fn">.. назад</span></div>' : '')
     + dirs.map((h, i) => `<div class="df dir" data-d="${i}"><span class="ck"></span><span class="fn">${esc(h.name)}</span></div>`).join('')
-    + files.map((h, i) => `<div class="df ${had.has(h.name) ? 'had' : ''}" data-f="${i}"><span class="ck"></span><span class="fn">${esc(h.name)}</span><span class="fs" data-fs="${i}"></span></div>`).join('')
+    + files.map((h, i) => `<div class="df ${had.has(h.name) ? 'had' : ''}" data-f="${i}"><span class="ck"></span><span class="th" data-th="${i}"></span><span class="fn">${esc(h.name)}</span><span class="fs" data-fs="${i}"></span></div>`).join('')
     || '<div class="empty">У цій папці немає відео</div>';
   files.forEach((h, i) => h.getFile().then(f => { const e = list.querySelector(`[data-fs="${i}"]`); if (e) e.textContent = (f.size / 1048576).toFixed(1) + ' МБ'; }).catch(() => {}));
+  Thumbs.fill(list, files);
   const upd = () => { $('dfAdd').textContent = sel.size ? 'Додати (' + sel.size + ')' : 'Додати'; };
   upd();
   list.onclick = e => {
@@ -4184,6 +4234,7 @@ async function showFolder(dir, path) {
     addFiles(await Promise.all(hs.map(h => h.getFile())), hs, { d: dir, path: path.map(p => p.name) });
   };
   $('dfCancel').onclick = () => d.close();
+  d.onclose = () => Thumbs.stop();
   $('dfOther').onclick = () => { d.close(); sysPick(); };
 }
 async function sysPick() {
@@ -4504,6 +4555,11 @@ if (FEAT.vslider) {
   const bt = $('btnTrim'); bt.replaceWith(tr); tr.append(bt, u);
   // v191: «Зберегти» → «MP4» у тому ж рядку; 60с 30с 10с — на його колишнє місце
   const sv = $('btnSaveTrim'); tr.appendChild(sv); sv.textContent = 'MP4'; sv.title = 'Зберегти шматок від обрізки у MP4';
+  // v292: поруч з MP4 — на один файл назад / вперед (грало — грає далі)
+  const nav = (id, dir, ttl, svg) => { const b = document.createElement('button'); b.id = id; b.className = 'act fnav'; b.title = ttl; b.setAttribute('aria-label', ttl); b.innerHTML = svg; b.onclick = () => stepFile(dir); return b; };
+  tr.append(
+    nav('btnPrevFile', -1, 'Попередній файл', '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="3.4" height="16" rx="1" fill="currentColor"/><path d="M21 4.6V19.4L8.4 12Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>'),
+    nav('btnNextFile', 1, 'Наступний файл', '<svg viewBox="0 0 24 24"><rect x="17.6" y="4" width="3.4" height="16" rx="1" fill="currentColor"/><path d="M3 4.6V19.4L15.6 12Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>'));
   const lr = document.querySelector('.lastrow'); if (lr) tr.after(lr);
   $('btnTrim').textContent = 'Обрізати';
   $('playlist').after($('progress'));          // «Фрагментів» немає — хід запису видно під плейлистом
@@ -6859,6 +6915,18 @@ const Wave = (() => {
 
 audio.onplay = () => setPlayIcon(true);
 audio.onpause = () => { if (Rev.active) return; setPlayIcon(false); if (data) { data.pos = audio.currentTime; save(); } };
+// v292: на один файл назад / вперед (шматки-обрізки пропускаються, як в автопереході); грало — грає далі
+function stepFile(dir) {
+  if (!tracks.length) return toast('Список файлів порожній');
+  const base = cur >= 0 && tracks[cur] ? tracks.indexOf(rootOf(tracks[cur])) : -1;
+  let n = (base < 0 ? (dir > 0 ? -1 : tracks.length) : base) + dir;
+  while (n >= 0 && n < tracks.length && tracks[n].parent) n += dir;
+  if (n < 0 || n >= tracks.length) return toast(dir > 0 ? 'Це останній файл' : 'Це перший файл');
+  const playing = !audio.paused || Rev.active || (typeof Tp !== 'undefined' && Tp.mode() !== 0);
+  if (typeof Tp !== 'undefined' && Tp.mode() !== 0) Tp.set(0);
+  if (Rev.active) Rev.stop(false);
+  openTrack(n, playing);
+}
 audio.onended = () => {
   if (data) { data.pos = 0; save(); }
   let n = cur + 1; while (n < tracks.length && tracks[n].parent) n++;      // обрізані шматки — не підряд за файлом
@@ -6924,12 +6992,21 @@ setInterval(() => { if (!audio.paused) updateTime(); }, 250);
   bar.addEventListener('pointerdown', e => {
     if (!dur()) return;
     drag = true; tlWin = tlView(); bar.setPointerCapture(e.pointerId); clipStopAt = null;
+    // v292: грало (вперед чи назад) — після перемотки грає далі; пауза лишається лише якщо її натиснули до перемотки
+    wm = Tp.mode() || (Rev.active ? -1 : !audio.paused ? 1 : 0);
     if (Rev.active) Rev.stop(false);
     if (!audio.paused) audio.pause();
     scrub(at(e));
   });
   bar.addEventListener('pointermove', e => { if (drag) scrub(at(e)); });
-  const end = () => { drag = false; tlWin = null; tlFix = null; if (pend != null) { const t = pend; pend = null; if (!audio.seeking) seek(t); else pend = t; } updateTime(pend ?? undefined); };
+  let wm = 0;
+  const resume = () => { const m = wm; wm = 0; if (!m) return; if (audio.seeking || pend != null) { wm = m; return; } Tp.set(m); };
+  audio.addEventListener('seeked', () => { if (wm && !drag && pend == null) setTimeout(resume, 0); });
+  const end = () => {
+    if (!drag) return;
+    drag = false; tlWin = null; tlFix = null; if (pend != null) { const t = pend; pend = null; if (!audio.seeking) seek(t); else pend = t; } updateTime(pend ?? undefined);
+    if (wm && !audio.seeking && pend == null) resume();
+  };
   bar.addEventListener('pointerup', end);
   bar.addEventListener('pointercancel', end);
   // коліщатко миші над шкалою — масштаб
@@ -8019,7 +8096,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 addEventListener('resize', renderBar);
 
 /* ═════════ окремий застосунок (PWA) ═════════ */
-const APP_VER = 'v291';
+const APP_VER = 'v292';
 $('ver').textContent = APP_VER;
 // Натиск на версію: посилання на плеєр — у буфер обміну, щоб переслати його;
 // хто відкриє посилання, той встановить плеєр кнопкою «Встановити»
